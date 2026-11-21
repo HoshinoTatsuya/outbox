@@ -1,0 +1,58 @@
+{
+  "src/constants/outbox-backlog-status.constant.ts": {
+    "count": 2,
+    "reason": "OUTBOX_BACKLOG_STATUSES — закрытый перечень значений словаря OUTBOX_BACKLOG_STATUS для метки gauge; перечень выводится из словаря и без него не существует"
+  },
+  "src/constants/outbox-defaults.constant.ts": {
+    "count": 5,
+    "reason": "SECOND, MINUTE, HOUR и DAY — единицы, которыми записаны значения OUTBOX_DEFAULTS; вне словаря умолчаний не используются"
+  },
+  "src/constants/outbox-delivery-result.constant.ts": {
+    "count": 2,
+    "reason": "OUTBOX_DELIVERY_RESULTS — закрытый перечень значений словаря OUTBOX_DELIVERY_RESULT для метки result; перечень выводится из словаря и без него не существует"
+  },
+  "src/errors/as-outbox-database-error.ts": {
+    "count": 2,
+    "reason": "isQueryWrapper — распознавание обёртки drizzle над отказом драйвера, шаг asOutboxDatabaseError; вне неё не вызывается"
+  },
+  "src/handlers/outbox-handlers.ts": {
+    "count": 2,
+    "reason": "OutboxHandler — тип записи реестра OutboxHandlers (обработчик одного типа события); реестр и тип его записи — один контракт"
+  },
+  "src/maintenance/outbox-maintenance.ts": {
+    "count": 5,
+    "reason": "OutboxMaintenanceDeps и OutboxMaintenanceIntervals — параметры конструктора OutboxMaintenance; MS_PER_SECOND и interval — пересчёт и проверка его периодов"
+  },
+  "src/relay/outbox-relay.ts": {
+    "count": 4,
+    "reason": "Outcome, Deferrals и EMPTY_REPORT — состояние и ответ одного прохода OutboxRelay; вне класса не используются"
+  },
+  "src/schema/define-outbox-table.ts": {
+    "count": 6,
+    "reason": "OutboxTable и OutboxTableWithHeaders — типы таблиц фабрики defineOutboxTable (без колонки headers и с ней); columnsOf, columnsWithHeaders и tableOf — её колонки и сборка таблицы; типы выведены из фабрики и без неё не существуют"
+  },
+  "src/schema/outbox-table-sql.ts": {
+    "count": 2,
+    "reason": "BREAKPOINT — разделитель инструкций миграций drizzle-kit, которым outboxTableSql склеивает DDL; условие одной функции"
+  },
+  "src/schema/outbox-timestamp-columns.ts": {
+    "count": 7,
+    "reason": "naive- и zoned-колонки времени drizzle делят разбор значения драйвера (asDate) и проверку записи (moment: Invalid Date — отказ до сервера); formatLocalTimestamp с WIDTH и pad — запись naive-колонки как стенного времени: одно представление времени для обеих колонок"
+  },
+  "src/stall/outbox-stall-watch.ts": {
+    "count": 3,
+    "reason": "OutboxStallWatchOptions — параметр конструктора OutboxStallWatch, positive — проверка его полей; вне класса не используются"
+  },
+  "src/store/decode-outbox-row.ts": {
+    "count": 5,
+    "reason": "decodeTimestamp, fieldTypes и required — шаги decodeOutboxRow (типы полей ответа, время из строки драйвера, обязательные колонки); RawRow — её вход"
+  },
+  "src/testing/outbox-test-database.ts": {
+    "count": 19,
+    "reason": "фикстура набора: база под ролью приложения, таблица, посев и чтение строк, транзакции и ожидание блокировок; в сборку не входит, читается целиком рядом со спеками"
+  },
+  "src/types/outbox-executor.type.ts": {
+    "count": 2,
+    "reason": "OutboxQueryResult — тип ответа метода execute порта OutboxExecutor; порт и форма его ответа — один контракт"
+  }
+}

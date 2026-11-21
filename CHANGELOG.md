@@ -1,0 +1,180 @@
+# Changelog
+
+All notable changes to `@hoshinotatsuya/outbox` are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package uses
+[Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
+a **patch** bump never does. Every breaking release has a "Migration" subsection.
+
+## [0.8.1] - 2026-11-21
+
+### Changed
+
+- First public release as `@hoshinotatsuya/outbox`, MIT; documentation in English (`README.md`) and Russian
+  (`README.ru.md`), this changelog; no functional changes.
+- The `Symbol.for` keys that mark deferred and rejected delivery errors carry the new package name
+  (`@hoshinotatsuya/outbox:delivery-deferred`, `…:delivery-rejected`). Copies of this package in one process
+  still recognise each other's errors; an error thrown by a copy published under the package's previous name is
+  classified as a plain retry.
+- README code samples live in `examples/*.ts`: they are type-checked against the real API by `pnpm typecheck`,
+  the README is checked to quote them verbatim, and the quick start and the inbox example run against a real
+  Postgres in the test suite.
+- Dev dependencies: `@hoshinotatsuya/arch-gates` 0.12.2, `@hoshinotatsuya/jest-groups` 0.7.2.
+- CI moved to GitHub Actions (`ci.yml`: typecheck, lint, tests on Postgres 15–18 with PgBouncer, consumer
+  matrix, build; `release.yml`: npm trusted publishing on a `vX.Y.Z` tag).
+
+## [0.8.0] - 2026-11-21
+
+### Fixed
+
+- `withPgTransaction` keeps its own `'error'` listener on the checked-out connection: a server-side break during
+  the work (`pg_terminate_backend`, `idle_in_transaction_session_timeout`) fails the call with the server error
+  (57P01, 25P03) and destroys the connection instead of crashing the process.
+- `OutboxStallWatch` marks an episode only after the channel **answered**; a failed or silent send is retried on
+  the next observation (possible duplicate, never a lost notice), and DEAD growth is carried over.
+- `outboxErrorText` never throws; `safeOutboxMetrics` no longer throws on a non-`Error` throw from metrics.
+- `defaultOutboxClassifier` recognises deferral and rejection by a `Symbol.for` mark, so errors from another copy
+  of the package work.
+- Validation before writing: lone UTF-16 surrogates in payloads, key fields and inbox keys; NUL or lone surrogates
+  in explicit headers (`RangeError`; context headers are dropped instead); `traceparent` version `ff`;
+  non-finite or negative `delayMs`; invalid uuids in DEAD filters (`OutboxConfigError`).
+- Coalescing: events of one call are merged in memory before the first query; the in-memory key no longer
+  collides through `keySeparator`; a window keeps the largest `maxAttempts`; a repeated `id` within one call keeps
+  the first event.
+- Relay and maintenance: a wake-up during `runOnce` is not lost; `around` calling delivery twice cannot change the
+  outcome; events interrupted by `stop({ deadlineMs })` return to PENDING without jitter; DEAD counted by an index
+  query; `OutboxMaintenance.stop({ deadlineMs })`; an undeterminable oldest-pending age is `+Inf`; ANALYZE-on-surge
+  hysteresis; `checkIndexes` compares partial-index predicates by meaning; `OutboxWakeup` bounds `connect` and
+  `LISTEN` with `connectTimeoutMs` (10 s).
+- `schema` option for outbox and inbox tables; webhook headers replace defaults case-insensitively and the
+  response body is read up to 4 KiB; the `outbox-dead` CLI validates everything before connecting (ISO 8601 times
+  only).
+
+### Migration
+
+- A custom pool wrapper passed to `withPgTransaction` should forward `on('error')`/`removeListener('error')`.
+- Values that used to fail inside the query now fail before it (`RangeError`/`OutboxConfigError`); normalise
+  strings cut in the middle of a surrogate pair with `toWellFormed()`.
+- A repeated `id` within one `enqueue` call writes the first event; a coalesced window gets the largest
+  `maxAttempts`.
+- `OutboxStallWatch` repeats a notice until the channel answers; `oldestPendingAge` may be `+Inf`.
+- `outbox-dead --from/--before` accept ISO 8601 only; a webhook header in another case now replaces the default.
+
+## [0.7.0] - 2026-11-17
+
+### Fixed
+
+- `fairness` under concurrency: `LIMIT` comes after `SKIP LOCKED`, and missing rows are topped up in normal claim
+  order, so a second replica gets a full batch instead of an empty one.
+- `store.prune` and `inbox.prune` take rows `FOR UPDATE SKIP LOCKED` (replicas no longer wait on each other).
+- An `around` wrapper calling delivery twice no longer sends it twice.
+- Row counts are strict: an executor without `rowCount` is `OutboxDatabaseError` (it used to read as "0 rows",
+  so `inbox.once` silently skipped processing).
+- `enqueue` validates `aggregateType`/`aggregateId`/`eventType` (strings within the column length in
+  characters, no NUL); inbox keys are measured in characters; table, primary key and index names are validated
+  (63 characters/bytes); invalid `Date`s in time columns are a `RangeError`.
+- `defineOutboxTable({ headers: true })` has the `headers` column in its **type** (`OutboxTableWithHeaders`).
+- `backlogStats(groups)` returns `pendingByGroup`; stall notices carry `groupPending`.
+- `withPgTransaction` does not return a connection whose BEGIN failed; `OutboxWakeup.close()` fixes; the
+  `outbox-dead` exit code is no longer replaced by a disconnect failure.
+- The suite runs through a real PgBouncer 1.26.1 in transaction mode and on Postgres 15–18.
+
+### Migration
+
+Pass strings (`String(id)`) as key fields; custom executors must return `rowCount`; code building
+`OutboxStallNotice` by hand adds `groupPending`; `inbox.seen` with invalid keys throws; a variable typed
+`OutboxTable` holding a table with headers becomes `OutboxTableWithHeaders`.
+
+## [0.6.1] - 2026-11-15
+
+### Changed
+
+- Internal constant moved to its own module; no API change.
+
+## [0.6.0] - 2026-11-15
+
+### Added
+
+- Delayed delivery (`deliverAt`), idempotent writes (`id`), `LISTEN/NOTIFY` wake-up (`notifyChannel` +
+  `OutboxWakeup`), per-aggregate ordering (`ordering`), fairness between `aggregate_type` values (`fairness`),
+  headers and tracing (`headers`, `deps.headers`, `around`), inbox (`OutboxInbox`, `defineInboxTable`,
+  `inboxTableSql`), DEAD tools (`deadLetters`, `requeueDead`, `deleteDead`, CLI `outbox-dead`), ports
+  `@hoshinotatsuya/outbox/bullmq` and `/webhook`, the drizzle-free adapter `@hoshinotatsuya/outbox/pg`.
+
+### Changed
+
+- The relay drains: while a batch comes back full, the next claim follows immediately within `drainBudgetMs`
+  (10 s); one claim per tick used to cap throughput at `batchSize / pollIntervalMs`.
+- Failures and deferrals are marked with one statement per outcome kind (`markFailedMany`, `markDeferredMany`).
+- Reclaim margin is the larger of one wave and `reclaimMarginMs`; a hard `stop` waits for marks at most
+  `marksTimeoutMs` (5 s); pruning reports hitting its cap; `enqueue` accepts only a transaction
+  (`OutboxTransaction`); `checkIndexes` sees INVALID and foreign definitions; the time parser is checked before the
+  first claim; `store.horizon()` and horizon notices; ANALYZE after a backlog surge; coalescing uses a constant
+  number of round trips; payloads with NUL or over `maxPayloadBytes` (1 MiB) are refused before writing.
+
+### Migration
+
+- `store.enqueue(db, …)` with the root database no longer compiles and fails at runtime: call it inside
+  `db.transaction((tx) => store.enqueue(tx, …))`.
+- `OutboxEnqueueResult.duplicates`, `OutboxMessage.headers`, `OutboxDelivery.headers`/`traceparent` are new;
+  hand-made store doubles for the relay need `markFailedMany`/`markDeferredMany`.
+- A derived reclaim window with `deliveryTimeoutMs` < 10 s grew to `worstPassMs + 10 s`; an explicit
+  `reclaimStuckAfterMs` must be ≥ `worstPassMs + reclaimMarginMs`.
+
+## [0.5.1] - 2026-11-15
+
+### Changed
+
+- Internal refactoring (write path moved to its own module); no behaviour or API change.
+
+## [0.5.0] - 2026-11-15
+
+### Fixed
+
+- Declarations for ESM consumers (`.d.mts` under `import`): the drizzle types of the table match the consumer's
+  under any module resolution. Consumer matrix, `exports` map gate, deep-frozen exported dictionaries.
+
+## [0.4.0] - 2026-11-15
+
+### Added
+
+- The claim-order index (`<name>_claim_order_idx`) in `defineOutboxTable`/`outboxTableSql`: 4.7 ms instead of
+  286 ms per claim on a million ready events. **Existing tables need a `CREATE INDEX CONCURRENTLY` migration.**
+- `store.missingIndexes()`.
+
+## [0.3.0] - 2026-11-15
+
+### Added
+
+- `relay.stop({ deadlineMs })`: in-flight deliveries are aborted at the deadline and returned to PENDING without
+  spending an attempt.
+
+### Fixed
+
+- NUL in failure reasons is stripped; events with an undeterminable age reach DEAD by attempts; a replaced driver
+  time parser is reported instead of producing Invalid Dates.
+
+## [0.2.0] - 2026-11-14
+
+### Changed
+
+- Metrics and logger ports are isolated: a throwing adapter no longer changes an event's fate.
+- Reclaiming a stuck delivery spends an attempt; `store.retireStuck` moves exhausted stuck events to DEAD.
+- `backlogStats()` reports `dispatching`; backlog collection is single-flight.
+
+### Migration
+
+Add `dispatching` to your backlog metric domain; hand-made store doubles need `retireStuck`.
+
+## [0.1.1] - 2026-11-14
+
+### Added
+
+- `coalescing.keySeparator`; non-`Error` delivery failures are stored as JSON; jitter reads `Math.random` lazily.
+
+## [0.1.0] - 2026-11-14
+
+### Added
+
+- Transactional outbox: `OutboxStore` (write in the caller's transaction, `FOR UPDATE SKIP LOCKED` claim, marks
+  only within one's own claim), `OutboxRelay`, `OutboxHandlers`, `OutboxMaintenance`, coalescing and REJECTED
+  options, `defineOutboxTable`/`outboxTableSql`.

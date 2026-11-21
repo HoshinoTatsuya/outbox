@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "types": ["node", "jest"],
+    "paths": {
+      "@hoshinotatsuya/outbox": ["./src/index.ts"],
+      "@hoshinotatsuya/outbox/bullmq": ["./src/bullmq.ts"],
+      "@hoshinotatsuya/outbox/webhook": ["./src/webhook.ts"],
+      "@hoshinotatsuya/outbox/pg": ["./src/pg.ts"]
+    }
+  },
+  "include": ["examples", "src/examples.db.spec.ts"],
+  "exclude": []
+}
