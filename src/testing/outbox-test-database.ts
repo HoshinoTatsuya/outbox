@@ -11,6 +11,7 @@ import { outboxTableSql } from '../schema/outbox-table-sql';
 import type { OutboxExecutor, OutboxQueryResult } from '../types/outbox-executor.type';
 import type { OutboxMessage } from '../types/outbox-message.type';
 import type { OutboxStatus } from '../types/outbox-status.type';
+import { dropDatabase } from './drop-database';
 
 /** Адрес суперпользователя: `pnpm test` поднимает postgres:17 в docker. */
 export const PG_TEST_URL = process.env.PG_TEST_URL;
@@ -69,7 +70,7 @@ export const createTestDatabase = async (): Promise<TestDatabase> => {
       await pool.end();
       const cleanup = new Client({ connectionString: PG_TEST_URL });
       await cleanup.connect();
-      await cleanup.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+      await dropDatabase(cleanup, name);
       await cleanup.query(`DROP ROLE IF EXISTS ${role}`);
       await cleanup.end();
     },
