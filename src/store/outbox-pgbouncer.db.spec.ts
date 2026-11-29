@@ -59,7 +59,7 @@ describePooler('OutboxStore through PgBouncer (transaction mode)', () => {
     url.password = direct.password;
     url.pathname = direct.pathname;
     pooler = new Pool({ connectionString: url.toString(), max: 8 });
-    db = drizzle(pooler);
+    db = drizzle({ client: pooler });
   });
 
   afterAll(async () => {

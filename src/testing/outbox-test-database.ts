@@ -65,7 +65,7 @@ export const createTestDatabase = async (): Promise<TestDatabase> => {
     adminUrl: adminUrl.toString(),
     role,
     pool,
-    db: drizzle(pool),
+    db: drizzle({ client: pool }),
     drop: async () => {
       await pool.end();
       const cleanup = new Client({ connectionString: PG_TEST_URL });
@@ -252,7 +252,7 @@ export const closeTransaction = async (client: Client): Promise<void> => {
  */
 export const spyExecutor = <T extends OutboxExecutor>(
   inner: T,
-  after?: (text: string, result: OutboxQueryResult) => Promise<void>,
+  after?: (text: string, result: OutboxQueryResult | readonly OutboxQueryResult[]) => Promise<void>,
 ): { executor: T; texts: string[]; params: unknown[][] } => {
   const dialect = new PgDialect();
   const texts: string[] = [];

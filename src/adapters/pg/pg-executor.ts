@@ -1,7 +1,7 @@
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
-import type { OutboxExecutor } from '../../types/outbox-executor.type';
+import type { OutboxPgExecutor } from './outbox-pg-executor.type';
 import type { OutboxPgQueryable } from './outbox-pg-queryable.type';
 
 /**
@@ -11,7 +11,7 @@ import type { OutboxPgQueryable } from './outbox-pg-queryable.type';
  * and the store accepts both Date and strings, so both table forms work
  * the same as through drizzle.
  */
-export const pgExecutor = (queryable: OutboxPgQueryable): OutboxExecutor => {
+export const pgExecutor = (queryable: OutboxPgQueryable): OutboxPgExecutor => {
   const dialect = new PgDialect();
   return {
     execute: async (query) => {

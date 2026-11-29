@@ -31,6 +31,10 @@
     "count": 6,
     "reason": "OutboxTable and OutboxTableWithHeaders are the table types of the defineOutboxTable factory (without the headers column and with it); columnsOf, columnsWithHeaders and tableOf are its columns and the table assembly; the types are derived from the factory and do not exist without it"
   },
+  "src/schema/outbox-headers-column.type.ts": {
+    "count": 2,
+    "reason": "jsonbBuilder is a declare-only value (nothing at runtime) that exists only so OutboxHeadersColumn can pass a type argument to the generic $type method through an instantiation expression"
+  },
   "src/schema/outbox-table-sql.ts": {
     "count": 2,
     "reason": "BREAKPOINT is the drizzle-kit migration statement separator outboxTableSql joins DDL with; a detail of one function"

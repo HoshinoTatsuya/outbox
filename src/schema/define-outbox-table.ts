@@ -4,7 +4,6 @@ import {
   index,
   integer,
   jsonb,
-  type PgColumnBuilderBase,
   pgSchema,
   pgTable,
   primaryKey,
@@ -19,13 +18,18 @@ import { OUTBOX_DEFAULTS } from '../constants/outbox-defaults.constant';
 import { OUTBOX_ID_DEFAULT } from '../constants/outbox-id-default.constant';
 import { OUTBOX_STATUS } from '../constants/outbox-status.constant';
 import { OUTBOX_TIMESTAMP } from '../constants/outbox-timestamp.constant';
+import type { OutboxColumns } from './outbox-columns.type';
+import type { OutboxColumnsWithHeaders } from './outbox-columns-with-headers.type';
 import { outboxConstraintName } from './outbox-constraint-name';
 import { outboxIndexSpecs } from './outbox-index-specs';
 import type { OutboxTableOptions } from './outbox-table-options.type';
 import { naiveLocalTimestamp, zonedTimestamp } from './outbox-timestamp-columns';
 
-/** Table columns. */
-const columnsOf = (options: OutboxTableOptions) => {
+/**
+ * Table columns. Typed as `OutboxColumns`, not inferred: an inferred type would be printed into the published
+ * declarations with the builder types of the drizzle-orm line the package was built with.
+ */
+const columnsOf = (options: OutboxTableOptions): OutboxColumns => {
   const timestamp = options.timestamps === OUTBOX_TIMESTAMP.naiveLocal ? naiveLocalTimestamp : zonedTimestamp;
   const id = uuid('id')
     .notNull()
@@ -58,12 +62,13 @@ const columnsOf = (options: OutboxTableOptions) => {
 
 /**
  * A table from columns: PK, indexes from `outboxIndexSpecs`. Generic over the column
- * set, so that the table type knows the `headers` column when it exists.
+ * set, so that the table type knows the `headers` column when it exists. The result type is the consumer's
+ * `pgTable` result for these columns (see `columnsOf`).
  */
-const tableOf = <TColumns extends ReturnType<typeof columnsOf> & Record<string, PgColumnBuilderBase>>(
+const tableOf = <TColumns extends OutboxColumns>(
   options: OutboxTableOptions,
   columns: TColumns,
-) => {
+): ReturnType<typeof pgTable<string, TColumns>> => {
   const specs = outboxIndexSpecs(options);
   // A table in a schema is `pgSchema(…).table`; the type is as for `pgTable`: the schema name
   // is needed by drizzle queries at runtime, not in the table type.
@@ -102,7 +107,7 @@ const tableOf = <TColumns extends ReturnType<typeof columnsOf> & Record<string, 
 };
 
 /** Table columns with the `headers` option. */
-const columnsWithHeaders = (options: OutboxTableOptions) => ({
+const columnsWithHeaders = (options: OutboxTableOptions): OutboxColumnsWithHeaders => ({
   ...columnsOf(options),
   headers: jsonb('headers').$type<Record<string, string>>(),
 });
@@ -127,11 +132,9 @@ const columnsWithHeaders = (options: OutboxTableOptions) => ({
  */
 export function defineOutboxTable(
   options: OutboxTableOptions & { readonly headers: true },
-): ReturnType<typeof tableOf<ReturnType<typeof columnsWithHeaders>>>;
-export function defineOutboxTable(
-  options: OutboxTableOptions,
-): ReturnType<typeof tableOf<ReturnType<typeof columnsOf>>>;
-export function defineOutboxTable(options: OutboxTableOptions) {
+): OutboxTableWithHeaders;
+export function defineOutboxTable(options: OutboxTableOptions): OutboxTable;
+export function defineOutboxTable(options: OutboxTableOptions): OutboxTable | OutboxTableWithHeaders {
   // The name is an identifier of up to 63 characters: Postgres would silently truncate a longer one, and
   // the table would live under a different name than the store uses.
   identifier('name', options.name);
@@ -143,8 +146,8 @@ export function defineOutboxTable(options: OutboxTableOptions) {
     : tableOf(options, columnsOf(options));
 }
 
-/** Outbox table type for service queries. */
-export type OutboxTable = ReturnType<typeof tableOf<ReturnType<typeof columnsOf>>>;
+/** Outbox table type for service queries: the consumer's `pgTable` result for `OutboxColumns` (0.45 or 1.0). */
+export type OutboxTable = ReturnType<typeof pgTable<string, OutboxColumns>>;
 
 /** Outbox table type with the `headers` column (`defineOutboxTable({ …, headers: true })`). */
-export type OutboxTableWithHeaders = ReturnType<typeof tableOf<ReturnType<typeof columnsWithHeaders>>>;
+export type OutboxTableWithHeaders = ReturnType<typeof pgTable<string, OutboxColumnsWithHeaders>>;

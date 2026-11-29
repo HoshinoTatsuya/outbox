@@ -5,3 +5,4 @@ coverage/
 *.tsbuildinfo
 .env
 .DS_Store
+.jest-report.drizzle-1.json

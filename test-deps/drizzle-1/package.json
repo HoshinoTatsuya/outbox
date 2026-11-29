@@ -1,0 +1,10 @@
+{
+  "name": "outbox-test-deps-drizzle-1",
+  "private": true,
+  "description": "drizzle-orm 1.0 for the package's own second test run: a separate workspace package, so drizzle's peer `pg` resolves next to it and the root drizzle-orm 0.45 stays the one the main run and the build use.",
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "drizzle-orm": "1.0.0-rc.6",
+    "pg": "8.18.0"
+  }
+}

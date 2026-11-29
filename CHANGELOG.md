@@ -7,6 +7,32 @@ a **patch** bump never does. Every breaking release has a "Migration" subsection
 
 ## [0.9.0] - 2026-11-29
 
+### Added
+
+- **drizzle-orm 1.0 support** next to 0.45: the peer range is `>=0.45.2 <0.46 || >=1.0.0-rc.6 <2`. Behaviour is the
+  same on both lines. `pnpm test` runs the whole suite twice, against 0.45 (the root devDependency) and against
+  1.0.0-rc.6 (the workspace package `test-deps/drizzle-1`, `jest.drizzle-1.config.js`), each through `jest-groups`
+  and each checked for skipped tests; `src/drizzle-line.spec.ts` proves each run loads the line it names.
+  `pnpm typecheck` also checks the sources and `examples/` against the 1.0 types and compiles a consumer against
+  the emitted declarations with each line (`scripts/check-public-types.sh`, without `skipLibCheck` for the
+  package's own declarations).
+- `OutboxPgExecutor` and `OutboxPgTransaction` (from `/pg`): the types `pgExecutor` and `withPgTransaction` give,
+  whose `execute` answers one `QueryResult`.
+
+### Changed
+
+- The published table types no longer name drizzle 0.45 internals (`PgVarcharBuilderInitial` and the like, which
+  do not exist in 1.0 and silently became `any` there): `defineOutboxTable`, `OutboxTable`,
+  `OutboxTableWithHeaders`, `defineInboxTable`, `naiveLocalTimestamp` and `zonedTimestamp` are typed through the
+  consumer's own drizzle functions (`ReturnType<typeof pgTable<string, …>>`). Select and insert models are
+  unchanged; the database column names in the column types are `string` instead of literals.
+- `OutboxExecutor.execute` is typed as answering one result or a list of results (how drizzle-orm 1.0 types the
+  raw answer of node-postgres). The store refuses a list (a multi-statement text) with `OutboxDatabaseError`
+  instead of reading it as a result without rows; 0.45 returned such a list at runtime too.
+- README and examples create the database with `drizzle({ client: pool })` (accepted by both lines; the 1.0 types
+  no longer accept `drizzle(pool)`). The command block of README.ru.md "Testing & development" is now identical to
+  README.md.
+
 ### Changed
 
 - **Breaking for anyone matching message text:** all messages, log lines, error texts, comments and test names
@@ -19,6 +45,9 @@ a **patch** bump never does. Every breaking release has a "Migration" subsection
 
 ### Migration
 
+- Code that calls `execute` on a value typed `OutboxExecutor` and reads `rows` must handle the list case (or use
+  `OutboxPgExecutor` for a `pgExecutor`). Passing a drizzle database or transaction to the store needs no change.
+- Code that relied on literal column names in the table type (`typeof outbox.aggregateType._.name`) gets `string`.
 - Match on error classes and fields instead of message text. Alerts, log queries or `deadLetters({ errorContains })`
   / `outbox-dead --error` filters that match the Russian texts must use the English ones.
 

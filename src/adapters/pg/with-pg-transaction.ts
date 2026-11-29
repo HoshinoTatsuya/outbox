@@ -1,7 +1,7 @@
 import { outboxValueText } from '../../errors/outbox-value-text';
-import type { OutboxTransaction } from '../../types/outbox-transaction.type';
 import type { OutboxPgPool } from './outbox-pg-pool.type';
 import { OutboxPgRollbackError } from './outbox-pg-rollback.error';
+import type { OutboxPgTransaction } from './outbox-pg-transaction.type';
 import { pgExecutor } from './pg-executor';
 
 /**
@@ -19,7 +19,7 @@ import { pgExecutor } from './pg-executor';
  */
 export const withPgTransaction = async <T>(
   pool: OutboxPgPool,
-  work: (tx: OutboxTransaction) => Promise<T>,
+  work: (tx: OutboxPgTransaction) => Promise<T>,
 ): Promise<T> => {
   const client = await pool.connect();
   let broken: Error | undefined;
@@ -38,7 +38,7 @@ export const withPgTransaction = async <T>(
       broken = error instanceof Error ? error : new Error(outboxValueText(error));
       throw error;
     }
-    const tx: OutboxTransaction = {
+    const tx: OutboxPgTransaction = {
       ...pgExecutor(client),
       rollback: (): never => {
         throw new OutboxPgRollbackError();

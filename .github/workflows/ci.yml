@@ -25,6 +25,7 @@ jobs:
       - run: pnpm run build
 
   test:
+    # `pnpm test` runs the suite against drizzle-orm 0.45 and then 1.0 (scripts/test-drizzle-lines.sh).
     # scripts/with-pgbouncer.sh (inside `pnpm test`) starts Postgres and PgBouncer 1.26.1 in transaction mode
     # in docker, exactly as on a developer machine (one server connection per database: delivery, coalescing
     # locks, pg_notify and maintenance are checked through the pooler too).
@@ -49,7 +50,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: jest-report-pg${{ matrix.postgres }}
-          path: .jest-report.json
+          path: |
+            .jest-report.json
+            .jest-report.drizzle-1.json
           if-no-files-found: ignore
 
   consumers:

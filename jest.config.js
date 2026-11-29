@@ -23,6 +23,8 @@ module.exports = {
     '^@hoshinotatsuya/outbox/(bullmq|webhook|pg)$': '<rootDir>/src/$1.ts',
   },
   maxWorkers: 2,
+  // The drizzle-orm line of this run; jest.drizzle-1.config.js sets '1' (src/drizzle-line.spec.ts).
+  globals: { OUTBOX_DRIZZLE_LINE: '0.45' },
   // An explicit ceiling for every test and hook: specs that wait (LISTEN, relay
   // stop, HTTP) fail as a test when they hang, instead of holding the shared run queue.
   testTimeout: 10_000,

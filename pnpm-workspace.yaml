@@ -4,6 +4,8 @@
 # minimumReleaseAge.
 packages:
   - '.'
+  # drizzle-orm 1.0 for the second test run (see its package.json and jest.drizzle-1.config.js).
+  - 'test-deps/drizzle-1'
 allowBuilds:
   # Native file watcher of jest-haste-map (jest 30.5+, --watch mode). Prebuilt binaries live in the
   # optional @parcel/watcher-<platform> packages; the install script builds from source only

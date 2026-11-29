@@ -1,6 +1,7 @@
 import { customType } from 'drizzle-orm/pg-core';
 import { types } from 'pg';
 import { outboxValueText } from '../errors/outbox-value-text';
+import type { OutboxTimestampColumn } from './outbox-timestamp-column.type';
 
 /** Field widths of the wall time `YYYY-MM-DD HH:MM:SS.mmm`. */
 const WIDTH = { year: 4, part: 2, milliseconds: 3 } as const;
@@ -41,7 +42,10 @@ const asDate = (parsed: unknown): Date => (parsed instanceof Date ? parsed : new
  * parser; `dataType` is exactly `timestamp`, so that the drizzle-kit snapshot sees no
  * type change for a column declared that way before.
  */
-export const naiveLocalTimestamp = customType<{ data: Date; driverData: string | Date | number }>({
+export const naiveLocalTimestamp: OutboxTimestampColumn = customType<{
+  data: Date;
+  driverData: string | Date | number;
+}>({
   dataType: () => 'timestamp',
   fromDriver: (value) =>
     value instanceof Date ? value : asDate(types.getTypeParser(types.builtins.TIMESTAMP)(String(value))),
@@ -52,7 +56,10 @@ export const naiveLocalTimestamp = customType<{ data: Date; driverData: string |
 });
 
 /** `timestamp with time zone` with the same data type (Date) as the naive column. */
-export const zonedTimestamp = customType<{ data: Date; driverData: string | Date | number }>({
+export const zonedTimestamp: OutboxTimestampColumn = customType<{
+  data: Date;
+  driverData: string | Date | number;
+}>({
   dataType: () => 'timestamp with time zone',
   fromDriver: (value) =>
     value instanceof Date ? value : asDate(types.getTypeParser(types.builtins.TIMESTAMPTZ)(String(value))),

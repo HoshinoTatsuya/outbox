@@ -9,7 +9,7 @@ export interface OutboxQueryResult {
 }
 
 /**
- * Who runs the queries: a drizzle database over a pool (`drizzle(pool)`) for the relay and
+ * Who runs the queries: a drizzle database over a pool (`drizzle({ client: pool })`) for the relay and
  * maintenance, the caller's transaction for `enqueue`.
  *
  * Described STRUCTURALLY and with a parameter wider than `SQL`: the drizzle `SQL` class carries
@@ -19,5 +19,12 @@ export interface OutboxQueryResult {
  * for the sake of parameter bivariance.
  */
 export interface OutboxExecutor {
-  execute(query: string | { getSQL(): unknown }): PromiseLike<OutboxQueryResult>;
+  /**
+   * The answer may be a list of results: that is how drizzle-orm 1.0 types the raw answer of node-postgres (a
+   * multi-statement text gives one result per statement), and 0.45 returns the same at runtime. The library sends
+   * one statement per query and refuses a list with `OutboxDatabaseError`.
+   */
+  execute(
+    query: string | { getSQL(): unknown },
+  ): PromiseLike<OutboxQueryResult | readonly OutboxQueryResult[]>;
 }

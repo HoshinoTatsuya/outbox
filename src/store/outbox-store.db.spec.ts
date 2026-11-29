@@ -1221,7 +1221,7 @@ describeDb('OutboxStore on a real Postgres', () => {
         const { rows } = await scoped.query<{ schema: string }>('SELECT current_schema() AS schema');
         expect(rows).toEqual([{ schema: 'empty_first' }]);
 
-        await expect(storeWith({}, drizzle(scoped)).missingIndexes()).resolves.toEqual([]);
+        await expect(storeWith({}, drizzle({ client: scoped })).missingIndexes()).resolves.toEqual([]);
       } finally {
         await scoped.end();
       }

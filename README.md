@@ -36,7 +36,8 @@ pnpm add @hoshinotatsuya/outbox drizzle-orm pg
 pnpm add -D @types/pg
 ```
 
-Peer dependencies: `drizzle-orm >=0.45.2 <0.46`, `pg ^8.18.0`, optionally `@types/pg >=8.15.0`. `drizzle-orm` is
+Peer dependencies: `drizzle-orm >=0.45.2 <0.46 || >=1.0.0-rc.6 <2` (see [compatibility](#compatibility)),
+`pg ^8.18.0`, optionally `@types/pg >=8.15.0`. `drizzle-orm` is
 needed even without a drizzle database: the package builds its SQL with drizzle's query builder. Entry points:
 `@hoshinotatsuya/outbox`, `/bullmq`, `/webhook`, `/pg`; CLI `outbox-dead`. CommonJS with separate declarations
 for `import` and `require` (works from CommonJS and ESM projects).
@@ -71,7 +72,7 @@ export const orders = pgTable('orders', {
 });
 
 export function createOutbox(pool: Pool, send: (payload: unknown, signal: AbortSignal) => Promise<void>) {
-  const db = drizzle(pool);
+  const db = drizzle({ client: pool });
   const store = new OutboxStore(db, { table: OUTBOX_TABLE.name });
 
   // 2. Delivery: one handler per event type. Throwing means "retry later" (with backoff, then DEAD).
@@ -125,7 +126,8 @@ drop-in alternative (its `tx` is accepted by `enqueue`).
 ### `new OutboxStore(db, options, deps?)`
 
 `db` is anything with `execute(sql)` returning pg's `QueryResult` shape: a drizzle database over node-postgres, or
-`pgExecutor(pool)` from `/pg`. Options (`OutboxOptions`; defaults in `OUTBOX_DEFAULTS`):
+`pgExecutor(pool)` from `/pg`. drizzle-orm 1.0 types that answer as one result or a list of results (one per
+statement); the store sends one statement per query and refuses a list with `OutboxDatabaseError`. Options (`OutboxOptions`; defaults in `OUTBOX_DEFAULTS`):
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -637,8 +639,26 @@ The real limit is usually the receiver: `deliveryTimeoutMs` × the number of del
 - Node.js ≥ 24.
 - Postgres 15, 16, 17, 18 (the full suite runs on each; also through PgBouncer 1.26.1 in transaction mode, except
   `LISTEN`, which needs a direct connection).
-- drizzle-orm `>=0.45.2 <0.46`, pg `^8.18.0`, TypeScript 5.9 – 7 (the consumer matrix covers `commonjs`, `node16`,
-  `nodenext`, `bundler` + ESM, `nodenext` + ESM, latest drizzle-orm/pg, TypeScript 7; ts-jest 29 included).
+- drizzle-orm 0.45 and 1.0 (table below), pg `^8.18.0`, TypeScript 5.9 – 7 (the consumer matrix covers
+  `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, latest drizzle-orm/pg, TypeScript 7; ts-jest
+  29 included).
+
+| drizzle-orm | Range | Checked | What differs |
+|---|---|---|---|
+| 0.45 | `>=0.45.2 <0.46` | full suite on 0.45.2, published declarations, consumer matrix | — |
+| 1.0 | `>=1.0.0-rc.6 <2` | full suite on 1.0.0-rc.6, published declarations | see below |
+
+The behaviour of the package is the same on both lines. What differs is drizzle-orm itself:
+
+- 1.0 is ESM-only. A CommonJS project loads it with `require(esm)`, which Node 24 does natively; Jest 30 does it
+  only with `--experimental-vm-modules` (`NODE_OPTIONS`).
+- The 1.0 types no longer accept `drizzle(pool)`: write `drizzle({ client: pool })`, which 0.45 accepts too.
+- 1.0 types `db.execute(sql)` as one result or a list; `OutboxExecutor` describes both, and `pgExecutor` /
+  `withPgTransaction` still give one `QueryResult` (`OutboxPgExecutor`, `OutboxPgTransaction`).
+- Table types (`defineOutboxTable`, `defineInboxTable`, the time columns) are computed from the consumer's own
+  drizzle-orm, so one set of declarations serves both lines; the database column names are `string` in the type.
+- Migrations are drizzle-kit's: 1.0 writes one folder per migration (`<timestamp>_<name>/migration.sql`) and records
+  applied migrations by name. `outboxTableSql` / `inboxTableSql` do not depend on the line.
 
 ## Failure behavior
 
@@ -657,15 +677,18 @@ Fails closed: "could not determine" never means "delivered" or "allowed".
 
 ```sh
 pnpm install
-pnpm test               # starts postgres:17 and PgBouncer 1.26.1 in docker, runs the suite in groups
+pnpm test               # starts postgres:17 and PgBouncer 1.26.1 in docker, runs the suite in groups,
+                        # against drizzle-orm 0.45 and then 1.0
 pnpm run test:consumers # packs the package and compiles it in throwaway consumer projects
-pnpm typecheck          # sources and examples/
+pnpm typecheck          # sources and examples/ against drizzle-orm 0.45 and 1.0, published declarations
 pnpm lint
 pnpm build
 ```
 
 `pnpm test` needs Docker. Jest runs through `jest-groups`: groups of at most 300 tests, at most two workers,
-strictly one group after another; skipped tests fail the run. Every suite runs in its own database under an
+strictly one group after another; skipped tests fail the run. The second run (`jest.drizzle-1.config.js`) resolves
+`drizzle-orm` from the workspace package `test-deps/drizzle-1`, and `src/drizzle-line.spec.ts` proves each run loads
+the line it names. Every suite runs in its own database under an
 **application role without superuser rights** (permission checks would otherwise pass for the wrong reason), with
 the process time zone set to `Europe/Moscow` and the server in UTC (so naive-time handling is actually exercised).
 With `PG_TEST_URL` (superuser URL) and `PG_POOLER_URL` (PgBouncer in transaction mode, one server connection per

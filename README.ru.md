@@ -37,7 +37,8 @@ pnpm add @hoshinotatsuya/outbox drizzle-orm pg
 pnpm add -D @types/pg
 ```
 
-Peer-зависимости: `drizzle-orm >=0.45.2 <0.46`, `pg ^8.18.0`, необязательно `@types/pg >=8.15.0`. `drizzle-orm`
+Peer-зависимости: `drizzle-orm >=0.45.2 <0.46 || >=1.0.0-rc.6 <2` (см. [совместимость](#совместимость)),
+`pg ^8.18.0`, необязательно `@types/pg >=8.15.0`. `drizzle-orm`
 нужен и без базы drizzle: пакет собирает SQL его построителем. Входы: `@hoshinotatsuya/outbox`, `/bullmq`,
 `/webhook`, `/pg`; CLI `outbox-dead`. CommonJS с раздельными декларациями для `import` и `require` (работает из
 CommonJS и ESM).
@@ -72,7 +73,7 @@ export const orders = pgTable('orders', {
 });
 
 export function createOutbox(pool: Pool, send: (payload: unknown, signal: AbortSignal) => Promise<void>) {
-  const db = drizzle(pool);
+  const db = drizzle({ client: pool });
   const store = new OutboxStore(db, { table: OUTBOX_TABLE.name });
 
   // 2. Delivery: one handler per event type. Throwing means "retry later" (with backoff, then DEAD).
@@ -126,7 +127,8 @@ export async function stop({ relay, maintenance }: Outbox): Promise<void> {
 ### `new OutboxStore(db, options, deps?)`
 
 `db` — всё, у чего есть `execute(sql)` с ответом формы `QueryResult` pg: база drizzle над node-postgres или
-`pgExecutor(pool)` из `/pg`. Опции (`OutboxOptions`; умолчания — `OUTBOX_DEFAULTS`):
+`pgExecutor(pool)` из `/pg`. drizzle-orm 1.0 типизирует этот ответ как один результат или список результатов (по
+одному на оператор); хранилище шлёт один оператор на запрос и отвергает список с `OutboxDatabaseError`. Опции (`OutboxOptions`; умолчания — `OUTBOX_DEFAULTS`):
 
 | Опция | По умолчанию | Что делает |
 |---|---|---|
@@ -638,8 +640,25 @@ ALTER ROLE app SET idle_in_transaction_session_timeout = '60s';
 - Node.js ≥ 24.
 - Postgres 15, 16, 17, 18 (полный набор идёт на каждой; и через PgBouncer 1.26.1 в transaction mode — кроме
   `LISTEN`, которому нужно прямое соединение).
-- drizzle-orm `>=0.45.2 <0.46`, pg `^8.18.0`, TypeScript 5.9 – 7 (матрица потребителей: `commonjs`, `node16`,
-  `nodenext`, `bundler` + ESM, `nodenext` + ESM, последние drizzle-orm/pg, TypeScript 7; с ts-jest 29).
+- drizzle-orm 0.45 и 1.0 (таблица ниже), pg `^8.18.0`, TypeScript 5.9 – 7 (матрица потребителей: `commonjs`,
+  `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, последние drizzle-orm/pg, TypeScript 7; с ts-jest 29).
+
+| drizzle-orm | Диапазон | Проверено | Что отличается |
+|---|---|---|---|
+| 0.45 | `>=0.45.2 <0.46` | полный набор на 0.45.2, публикуемые декларации, матрица потребителей | — |
+| 1.0 | `>=1.0.0-rc.6 <2` | полный набор на 1.0.0-rc.6, публикуемые декларации | см. ниже |
+
+Поведение пакета на обеих линиях одинаковое. Отличается сам drizzle-orm:
+
+- 1.0 — только ESM. Проект на CommonJS загружает его через `require(esm)`: Node 24 умеет это сам, Jest 30 — только
+  с `--experimental-vm-modules` (`NODE_OPTIONS`).
+- Типы 1.0 больше не принимают `drizzle(pool)`: пишите `drizzle({ client: pool })`, это принимает и 0.45.
+- 1.0 типизирует `db.execute(sql)` как один результат или список; `OutboxExecutor` описывает оба, а `pgExecutor` /
+  `withPgTransaction` по-прежнему дают один `QueryResult` (`OutboxPgExecutor`, `OutboxPgTransaction`).
+- Типы таблиц (`defineOutboxTable`, `defineInboxTable`, столбцы времени) вычисляются из drizzle-orm самого
+  потребителя, поэтому одни декларации годятся для обеих линий; имена столбцов в базе в типе — `string`.
+- Миграции — дело drizzle-kit: 1.0 пишет по папке на миграцию (`<timestamp>_<name>/migration.sql`) и учитывает
+  применённые миграции по имени. `outboxTableSql` / `inboxTableSql` от линии не зависят.
 
 ## Поведение при отказе
 
@@ -657,15 +676,18 @@ ALTER ROLE app SET idle_in_transaction_session_timeout = '60s';
 
 ```sh
 pnpm install
-pnpm test               # поднимает postgres:17 и PgBouncer 1.26.1 в docker, гонит набор группами
-pnpm run test:consumers # пакует пакет и компилирует его в одноразовых проектах потребителей
-pnpm typecheck          # исходники и examples/
+pnpm test               # starts postgres:17 and PgBouncer 1.26.1 in docker, runs the suite in groups,
+                        # against drizzle-orm 0.45 and then 1.0
+pnpm run test:consumers # packs the package and compiles it in throwaway consumer projects
+pnpm typecheck          # sources and examples/ against drizzle-orm 0.45 and 1.0, published declarations
 pnpm lint
 pnpm build
 ```
 
 `pnpm test` нужен Docker. Jest идёт через `jest-groups`: группы не больше 300 тестов, не больше двух воркеров,
-строго одна за другой; пропущенные тесты — отказ. Каждый набор работает в своей базе под **ролью приложения без
+строго одна за другой; пропущенные тесты — отказ. Второй прогон (`jest.drizzle-1.config.js`) берёт `drizzle-orm` из
+пакета рабочего пространства `test-deps/drizzle-1`, а `src/drizzle-line.spec.ts` доказывает, что каждый прогон
+загружает названную им линию. Каждый набор работает в своей базе под **ролью приложения без
 суперправ** (иначе проверки прав были бы зелёными по неправильной причине), зона процесса — `Europe/Moscow`, сервера —
 UTC (так naive-время действительно проверяется). Заданы `PG_TEST_URL` (суперпользователь) и `PG_POOLER_URL`
 (PgBouncer в transaction mode, одно серверное соединение на базу) — docker не нужен; `PG_TEST_IMAGE` — другой образ

@@ -23,7 +23,7 @@ export const orders = pgTable('orders', {
 });
 
 export function createOutbox(pool: Pool, send: (payload: unknown, signal: AbortSignal) => Promise<void>) {
-  const db = drizzle(pool);
+  const db = drizzle({ client: pool });
   const store = new OutboxStore(db, { table: OUTBOX_TABLE.name });
 
   // 2. Delivery: one handler per event type. Throwing means "retry later" (with backoff, then DEAD).

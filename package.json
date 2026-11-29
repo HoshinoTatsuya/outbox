@@ -108,9 +108,9 @@
   },
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.build.json && node scripts/emit-esm-types.cjs",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.examples.json",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.examples.json && tsc -p tsconfig.drizzle-1.json && tsc -p tsconfig.examples.drizzle-1.json && scripts/check-public-types.sh",
     "lint": "biome check src examples",
-    "test": "scripts/with-pgbouncer.sh jest-groups --out .jest-report.json -- node_modules/.bin/jest && jest-assert-no-skipped .jest-report.json",
+    "test": "scripts/with-pgbouncer.sh scripts/test-drizzle-lines.sh",
     "test:consumers": "scripts/consumer-matrix.sh",
     "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run test:consumers && pnpm run build"
   },
@@ -120,7 +120,7 @@
   },
   "peerDependencies": {
     "@types/pg": ">=8.15.0",
-    "drizzle-orm": ">=0.45.2 <0.46",
+    "drizzle-orm": ">=0.45.2 <0.46 || >=1.0.0-rc.6 <2",
     "pg": "^8.18.0"
   },
   "peerDependenciesMeta": {
