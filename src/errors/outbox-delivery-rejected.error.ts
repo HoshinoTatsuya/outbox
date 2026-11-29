@@ -2,12 +2,12 @@ import { OUTBOX_DELIVERY_REJECTED_MARK as REJECTED } from './outbox-delivery-rej
 import { outboxHasMark } from './outbox-has-mark';
 
 /**
- * Получатель отказал ОКОНЧАТЕЛЬНО (приговор входным данным). Классификатор по
- * умолчанию даёт вердикт `reject`: с опцией `rejected` — статус REJECTED сразу,
- * без неё — обычный провал с backoff. Бросает его доставка.
+ * The receiver refused FOR GOOD (a verdict on the input data). The default
+ * classifier gives the `reject` verdict: with the `rejected` option, status REJECTED at once,
+ * without it, an ordinary failure with backoff. Thrown by the delivery.
  *
- * Распознаётся по метке (`is`), а не `instanceof`: брошенный из другой копии
- * пакета, он иначе читался бы как повтор.
+ * Recognised by the mark (`is`), not `instanceof`: thrown from another copy of the
+ * package, it would otherwise read as a retry.
  */
 export class OutboxDeliveryRejectedError extends Error {
   public readonly [REJECTED] = true;
@@ -17,7 +17,7 @@ export class OutboxDeliveryRejectedError extends Error {
     this.name = OutboxDeliveryRejectedError.name;
   }
 
-  /** Окончательный отказ из любой копии пакета. */
+  /** A final refusal from any copy of the package. */
   public static is(error: unknown): boolean {
     return outboxHasMark(error, REJECTED);
   }

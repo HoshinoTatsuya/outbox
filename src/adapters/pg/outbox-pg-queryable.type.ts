@@ -1,4 +1,4 @@
-/** То, что адаптеру нужно от pg: `query(text, values)` с ответом формы `QueryResult` (Pool, Client, PoolClient). */
+/** What the adapter needs from pg: `query(text, values)` answering in the `QueryResult` shape (Pool, Client, PoolClient). */
 export interface OutboxPgQueryable {
   query(
     text: string,

@@ -36,7 +36,7 @@ const delivery: OutboxDelivery = {
   traceparent: TRACEPARENT,
 };
 
-/** Вебхук против настоящего HTTP-сервера на loopback и глобального fetch. */
+/** The webhook against a real HTTP server on loopback and the global fetch. */
 describe('outboxWebhookPort', () => {
   let server: Server;
   let url: string;
@@ -71,7 +71,7 @@ describe('outboxWebhookPort', () => {
   const deliver = (options: Partial<Parameters<typeof outboxWebhookPort>[0]> = {}) =>
     outboxWebhookPort({ fetch, url, ...options })(delivery, { signal: new AbortController().signal });
 
-  it('2xx: POST JSON с Idempotency-Key = id события и traceparent; свои заголовки видят тело', async () => {
+  it('2xx: POST JSON with Idempotency-Key = the event id and traceparent; custom headers see the body', async () => {
     await deliver({ headers: (_delivery, body) => ({ 'x-signature': `len-${body.length}` }) });
 
     const [request] = received;
@@ -99,8 +99,8 @@ describe('outboxWebhookPort', () => {
     [408, Error],
     [425, Error],
     [500, Error],
-  ])('ответ %i — %p с кодом и телом в причине', async (status, kind) => {
-    reply = { status, body: 'подробность'.repeat(50) };
+  ])('answer %i gives %p with the status code and the body in the reason', async (status, kind) => {
+    reply = { status, body: 'details'.repeat(50) };
 
     const error = await deliver().then(
       () => null,
@@ -110,17 +110,17 @@ describe('outboxWebhookPort', () => {
     expect(error).toBeInstanceOf(kind);
     expect((error as Error).constructor).toBe(kind);
     expect((error as Error).message).toBe(
-      `вебхук ответил ${status}: ${'подробность'.repeat(50).slice(0, 200)}`,
+      `webhook answered ${status}: ${'details'.repeat(50).slice(0, 200)}`,
     );
   });
 
-  it('409 с conflictIsDelivered — доставлено', async () => {
+  it('409 with conflictIsDelivered is delivered', async () => {
     reply = { status: 409, body: 'already' };
 
     await expect(deliver({ conflictIsDelivered: true })).resolves.toBeUndefined();
   });
 
-  it('свои заголовки другого регистра заменяют умолчания, а не склеиваются с ними («k, mine»)', async () => {
+  it('custom headers in another case replace the defaults instead of being joined with them ("k, mine")', async () => {
     await deliver({
       headers: () => ({ 'Idempotency-Key': 'mine', 'Content-Type': 'application/cloudevents+json' }),
     });
@@ -131,7 +131,7 @@ describe('outboxWebhookPort', () => {
     }).toEqual({ key: 'mine', type: 'application/cloudevents+json' });
   });
 
-  it('тело ответа читается до потолка: огромный ответ не держится в памяти целиком, причина — начало тела', async () => {
+  it('the answer body is read up to the ceiling: a huge answer is not held in memory entirely, the reason is the start of the body', async () => {
     const chunk = new TextEncoder().encode('x'.repeat(1_024));
     let pulled = 0;
     let cancelled = false;
@@ -151,7 +151,7 @@ describe('outboxWebhookPort', () => {
         headers: { get: () => null },
         body: huge,
         text: async () => {
-          throw new Error('text() не должен вызываться при потоковом теле');
+          throw new Error('text() must not be called for a streamed body');
         },
       }),
     });
@@ -165,6 +165,6 @@ describe('outboxWebhookPort', () => {
       message: (error as Error).message,
       cancelled,
       boundedReads: pulled < 64,
-    }).toEqual({ message: `вебхук ответил 500: ${'x'.repeat(200)}`, cancelled: true, boundedReads: true });
+    }).toEqual({ message: `webhook answered 500: ${'x'.repeat(200)}`, cancelled: true, boundedReads: true });
   });
 });

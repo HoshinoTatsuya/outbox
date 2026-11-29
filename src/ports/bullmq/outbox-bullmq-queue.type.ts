@@ -1,6 +1,6 @@
 /**
- * Очередь BullMQ — структурно (`Queue#add`): пакет не зависит от bullmq, очередь
- * и её соединение — у вызывающего.
+ * A BullMQ queue, structurally (`Queue#add`): the package does not depend on bullmq, the queue
+ * and its connection belong to the caller.
  */
 export interface OutboxBullmqQueue {
   add(

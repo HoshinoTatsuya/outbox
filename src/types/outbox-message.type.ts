@@ -1,11 +1,11 @@
 import type { OutboxStatus } from './outbox-status.type';
 
 /**
- * Строка таблицы outbox, как её отдаёт хранилище: даты — Date (naive-время —
- * как МЕСТНОЕ время процесса, тем же разбором, что у драйвера pg), payload —
- * значение, разобранное драйвером ОДИН раз (jsonb со строкой внутри остаётся
- * строкой: доставка обязана его проверить, а не получить объект, которого не
- * писали).
+ * An outbox table row as the store returns it: dates are Date (naive time
+ * as the LOCAL time of the process, with the same parsing as the pg driver), the payload is the
+ * value parsed by the driver ONCE (jsonb with a string inside stays a
+ * string: the delivery must check it rather than get an object that was never
+ * written).
  */
 export interface OutboxMessage {
   readonly id: string;
@@ -18,11 +18,11 @@ export interface OutboxMessage {
   readonly maxAttempts: number;
   readonly nextAttemptAt: Date;
   readonly claimedAt: Date | null;
-  /** Токен захвата: отметки прохода применяются только к строкам с ним. */
+  /** The claim token: pass marks apply only to rows with it. */
   readonly claimedBy: string | null;
   readonly publishedAt: Date | null;
   readonly lastError: string | null;
   readonly createdAt: Date;
-  /** Заголовки события (опция `headers`); без опции или без заголовков — `null`. */
+  /** Event headers (the `headers` option); without the option or without headers, `null`. */
   readonly headers: Readonly<Record<string, string>> | null;
 }

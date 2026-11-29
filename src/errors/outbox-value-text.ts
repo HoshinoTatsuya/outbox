@@ -1,10 +1,10 @@
 /**
- * `String(значение)`, который не бросает. `String` бросает на объекте без
- * прототипа (`Object.create(null)`), на символе в шаблонной строке, на
- * `toString`/`Symbol.toPrimitive`, которые бросают сами, и на Proxy. Текст
- * отказа строится ВНУТРИ обработки отказа: бросок там обрывал бы путь, который
- * обязан завершиться (отметку события, журнал, код выхода). Запасной путь —
- * тег объекта, последний — константа.
+ * `String(value)` that does not throw. `String` throws on an object without a
+ * prototype (`Object.create(null)`), on a symbol in a template string, on
+ * `toString`/`Symbol.toPrimitive` that throw themselves, and on a Proxy. The failure
+ * text is built INSIDE failure handling: a throw there would cut off a path that
+ * must complete (the event mark, the log, the exit code). The fallback is
+ * the object tag, the last one a constant.
  */
 export const outboxValueText = (value: unknown): string => {
   try {
@@ -13,7 +13,7 @@ export const outboxValueText = (value: unknown): string => {
     try {
       return Object.prototype.toString.call(value);
     } catch {
-      return '[значение не приводится к строке]';
+      return '[value cannot be converted to a string]';
     }
   }
 };

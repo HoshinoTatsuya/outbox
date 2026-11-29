@@ -1,6 +1,6 @@
-/** Итог прохода «досуха» (`OutboxRelay.drain`): проходы подряд, пока пачка полная. */
+/** Result of a "drain" pass (`OutboxRelay.drain`): passes in a row while the batch is full. */
 export interface OutboxDrainReport {
-  /** Проходов выполнено; 0 — шёл чужой проход (single-flight). */
+  /** Passes done; 0 means someone else's pass was running (single-flight). */
   readonly passes: number;
   readonly claimed: number;
   readonly deliveries: number;
@@ -12,9 +12,9 @@ export interface OutboxDrainReport {
   readonly stale: number;
   readonly markErrors: number;
   /**
-   * Последняя пачка была полной, а бюджет `drainBudgetMs` кончился: backlog
-   * остался, следующий тик продолжит. Растущая доля таких тиков — релей не
-   * успевает за потоком.
+   * The last batch was full, and the `drainBudgetMs` budget ran out: a backlog
+   * is left, the next tick continues. A growing share of such ticks means the relay does not
+   * keep up with the flow.
    */
   readonly budgetExhausted: boolean;
 }

@@ -6,23 +6,23 @@ import type { OutboxLogger } from '../types/outbox-logger.type';
 import type { OutboxMetrics } from '../types/outbox-metrics.type';
 import type { OutboxWakeupSource } from '../types/outbox-wakeup-source.type';
 
-/** Зависимости релея. */
+/** Relay dependencies. */
 export interface OutboxRelayDeps {
   readonly store: OutboxStore;
-  /** Порт доставки (обычно — `OutboxHandlers.deliver`). */
+  /** The delivery port (usually `OutboxHandlers.deliver`). */
   readonly deliver: OutboxDeliveryPort;
-  /** Вердикт по отказу доставки; по умолчанию — по классу ошибки. */
+  /** The verdict on a delivery failure; by default, by the error class. */
   readonly classify?: OutboxClassifier;
   readonly metrics?: OutboxMetrics;
   readonly logger?: OutboxLogger;
-  /** Часы процесса; по умолчанию `new Date()`. */
+  /** The process clock; `new Date()` by default. */
   readonly clock?: () => Date;
   /**
-   * Пробуждение без ожидания тика (`OutboxWakeup` на `LISTEN`): событие,
-   * записанное с опцией `notifyChannel`, уходит сразу, а опрос остаётся
-   * страховкой на потерянное уведомление.
+   * A wakeup without waiting for the tick (`OutboxWakeup` on `LISTEN`): an event
+   * written with the `notifyChannel` option goes out at once, and polling stays as a
+   * safety net for a lost notification.
    */
   readonly wakeup?: OutboxWakeupSource;
-  /** Обёртка каждой доставки — продолжение трейса события и т. п. */
+  /** A wrapper around each delivery: continuing the event's trace and so on. */
   readonly around?: OutboxAroundDelivery;
 }

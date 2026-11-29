@@ -4,32 +4,36 @@ import { outboxErrorText } from './outbox-error-text';
 
 describe('outboxErrorText', () => {
   it.each([
-    ['ошибка с текстом', new Error('отказ'), 'отказ'],
-    ['ошибка без текста — имя', Object.assign(new Error(''), { name: 'TimeoutError' }), 'TimeoutError'],
-    ['строка — как есть', 'отказ строкой', 'отказ строкой'],
+    ['an error with a text', new Error('failure'), 'failure'],
     [
-      'объект ответа RPC — JSON, а не [object Object]',
-      { message: 'служебный', status: 400 },
-      '{"message":"служебный","status":400}',
+      'an error without a text gives the name',
+      Object.assign(new Error(''), { name: 'TimeoutError' }),
+      'TimeoutError',
     ],
-    ['массив — JSON', [1, 'a'], '[1,"a"]'],
-    ['число', 42, '42'],
+    ['a string as is', 'failure as a string', 'failure as a string'],
+    [
+      'an RPC answer object as JSON, not [object Object]',
+      { message: 'internal', status: 400 },
+      '{"message":"internal","status":400}',
+    ],
+    ['an array as JSON', [1, 'a'], '[1,"a"]'],
+    ['a number', 42, '42'],
     ['null', null, 'null'],
     ['undefined', undefined, 'undefined'],
   ])('%s', (_label, error, text) => {
     expect(outboxErrorText(error)).toBe(text);
   });
 
-  it('не сериализуемый объект (цикл) — строкой, а не исключение', () => {
+  it('a non-serialisable object (a cycle) as a string, not an exception', () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
     expect(outboxErrorText(cyclic)).toBe('[object Object]');
   });
 
   it.each([
-    ['без прототипа', () => Object.create(null), '{}'],
+    ['without a prototype', () => Object.create(null), '{}'],
     [
-      'без прототипа с циклом — тег объекта, а не TypeError',
+      'without a prototype with a cycle gives the object tag, not a TypeError',
       () => {
         const value = Object.create(null) as Record<string, unknown>;
         value.self = value;
@@ -38,41 +42,41 @@ describe('outboxErrorText', () => {
       '[object Object]',
     ],
     [
-      'без прототипа с BigInt — тег объекта, а не TypeError',
+      'without a prototype with BigInt gives the object tag, not a TypeError',
       () => Object.assign(Object.create(null) as object, { n: 1n }),
       '[object Object]',
     ],
     ['BigInt', () => 7n, '7'],
-    ['символ', () => Symbol('s'), 'Symbol(s)'],
+    ['a symbol', () => Symbol('s'), 'Symbol(s)'],
     [
-      'Proxy, бросающий на любом обращении — константа, а не исключение',
+      'a Proxy that throws on any access gives a constant, not an exception',
       () =>
         new Proxy(
           {},
           {
             get: () => {
-              throw new Error('ловушка');
+              throw new Error('trap');
             },
             getPrototypeOf: () => {
-              throw new Error('ловушка');
+              throw new Error('trap');
             },
             ownKeys: () => {
-              throw new Error('ловушка');
+              throw new Error('trap');
             },
           },
         ),
-      '[значение не приводится к строке]',
+      '[value cannot be converted to a string]',
     ],
   ])('%s', (_label, make, text) => {
     expect(outboxErrorText(make())).toBe(text);
   });
 
-  it('Error из другого контекста (vm) — по форме: message, а не «{}»', () => {
-    const foreign = runInNewContext("new Error('отказ из vm')") as unknown;
+  it('an Error from another context (vm) by shape: message, not "{}"', () => {
+    const foreign = runInNewContext("new Error('failure from vm')") as unknown;
 
     expect({ sameRealm: foreign instanceof Error, text: outboxErrorText(foreign) }).toEqual({
       sameRealm: false,
-      text: 'отказ из vm',
+      text: 'failure from vm',
     });
   });
 });

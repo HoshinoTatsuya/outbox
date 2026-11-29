@@ -3,13 +3,13 @@ import type { OutboxFairness } from './outbox-fairness.type';
 import type { OutboxOrdering } from './outbox-ordering.type';
 
 /**
- * Настройки outbox (вход `resolveOutboxConfig` и `OutboxStore`). Не заданное —
- * `OUTBOX_DEFAULTS`; почему каждое значение такое — там же.
+ * Outbox settings (input of `resolveOutboxConfig` and `OutboxStore`). Anything not set comes from
+ * `OUTBOX_DEFAULTS`; why each value is what it is, is explained there.
  */
 export interface OutboxOptions {
-  /** Имя таблицы (`[a-z_][a-z0-9_]*`, не длиннее 63). */
+  /** Table name (`[a-z_][a-z0-9_]*`, at most 63). */
   readonly table: string;
-  /** Схема таблицы; не задана — `search_path` соединения. */
+  /** Table schema; not set means the connection's `search_path`. */
   readonly schema?: string;
   readonly batchSize?: number;
   readonly drainBudgetMs?: number;
@@ -22,9 +22,9 @@ export interface OutboxOptions {
   readonly backoffMultiplier?: number;
   readonly backpressureDelayMs?: number;
   /**
-   * Возраст захвата, после которого DISPATCHING считается брошенным и снова
-   * захватывается. Не задан — выводится из худшего прохода; задан — обязан
-   * быть больше худшего прохода и не больше двух.
+   * The claim age after which DISPATCHING counts as abandoned and is again
+   * claimed. Not set means it is derived from the worst pass; set means it must
+   * be larger than the worst pass and at most two of them.
    */
   readonly reclaimStuckAfterMs?: number;
   readonly publishedRetentionMs?: number;
@@ -35,19 +35,19 @@ export interface OutboxOptions {
   readonly maxPayloadBytes?: number;
   readonly reclaimMarginMs?: number;
   /**
-   * Канал `pg_notify`: `enqueue` шлёт уведомление в транзакции вызывающего
-   * (уходит при COMMIT), `OutboxWakeup` на нём будит релей сразу. Не задан —
-   * только опрос.
+   * The `pg_notify` channel: `enqueue` sends a notification in the caller's transaction
+   * (it goes out on COMMIT), and `OutboxWakeup` on it wakes the relay at once. Not set means
+   * polling only.
    */
   readonly notifyChannel?: string;
-  /** Порядок доставки внутри агрегата (`OUTBOX_ORDERING`). По умолчанию порядка нет. */
+  /** Delivery order within an aggregate (`OUTBOX_ORDERING`). No order by default. */
   readonly ordering?: OutboxOrdering;
-  /** Захват по кругу между `aggregate_type` (`OUTBOX_FAIRNESS`). По умолчанию — по времени. */
+  /** Round-robin claim between `aggregate_type` values (`OUTBOX_FAIRNESS`). By time by default. */
   readonly fairness?: OutboxFairness;
-  /** Колонка `headers` (заголовки события, `traceparent`); таблице нужна та же опция. */
+  /** The `headers` column (event headers, `traceparent`); the table needs the same option. */
   readonly headers?: boolean;
-  /** Статус REJECTED для вердикта `reject`. По умолчанию выключен. */
+  /** The REJECTED status for the `reject` verdict. Off by default. */
   readonly rejected?: boolean;
-  /** Слияние событий одного ключа. По умолчанию выключено. */
+  /** Coalescing events of one key. Off by default. */
   readonly coalescing?: OutboxCoalescingOptions;
 }

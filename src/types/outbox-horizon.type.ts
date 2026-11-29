@@ -1,32 +1,32 @@
 /**
- * Горизонт очистки базы глазами outbox (`OutboxStore.horizon`). Длинная
- * транзакция ЛЮБОГО клиента базы (отчёт, `idle in transaction`, реплика с
- * `hot_standby_feedback`, долгий `pg_dump`) не даёт VACUUM убрать мёртвые
- * версии, а каждое событие оставляет их в голове индекса захвата: замер — 158
- * тыс. буферов на ПУСТОЙ захват против одного без держателя.
+ * The database cleanup horizon as outbox sees it (`OutboxStore.horizon`). A long
+ * transaction of ANY client of the database (a report, `idle in transaction`, a replica with
+ * `hot_standby_feedback`, a long `pg_dump`) does not let VACUUM remove dead
+ * versions, and every event leaves them in the head of the claim index: measured, 158
+ * thousand buffers per EMPTY claim versus one without a holder.
  */
 export interface OutboxHorizon {
-  /** Возраст горизонта в транзакциях (`age(backend_xmin)` старейшего держателя); `null` — держателей нет. */
+  /** Horizon age in transactions (`age(backend_xmin)` of the oldest holder); `null` means no holders. */
   readonly xminAgeXids: number | null;
   /**
-   * Сколько держатель держит горизонт, мс (от начала его транзакции); `null` —
-   * держателей нет или время не видно (чужая роль без `pg_read_all_stats`,
-   * слот репликации).
+   * How long the holder has held the horizon, ms (from the start of its transaction); `null`
+   * means no holders or the time is not visible (another role without `pg_read_all_stats`,
+   * a replication slot).
    */
   readonly xminAgeMs: number | null;
-  /** Кто держит: сессия, слот репликации или подготовленная транзакция. */
+  /** Who holds it: a session, a replication slot or a prepared transaction. */
   readonly holder: {
     readonly source: 'backend' | 'replication-slot' | 'prepared-transaction';
     readonly pid: number | null;
-    /** Состояние сессии (`idle in transaction` и т. п.); `null` — не видно или не сессия. */
+    /** Session state (`idle in transaction` and so on); `null` means not visible or not a session. */
     readonly state: string | null;
-    /** `application_name` сессии, имя слота или gid подготовленной транзакции. */
+    /** `application_name` of the session, the slot name or the gid of the prepared transaction. */
     readonly name: string | null;
   } | null;
   /**
-   * Буферов на проход головы индекса захвата до первой живой строки (EXPLAIN
-   * ANALYZE того же порядка, что у захвата). Растёт с мёртвыми версиями — это
-   * и есть цена пустого захвата каждой реплики на каждом опросе.
+   * Buffers per pass over the claim index head up to the first live row (EXPLAIN
+   * ANALYZE of the same order as the claim). Grows with dead versions: this
+   * is the cost of the empty claim of every replica on every poll.
    */
   readonly claimHeadBuffers: number;
 }

@@ -2,12 +2,12 @@ import type { OutboxCoalescingOptions } from './outbox-coalescing-options.type';
 import type { OutboxFairness } from './outbox-fairness.type';
 import type { OutboxOrdering } from './outbox-ordering.type';
 
-/** Проверенные настройки: всё задано, окно перехвата выведено (`resolveOutboxConfig`). */
+/** Checked settings: everything is set, the reclaim window is derived (`resolveOutboxConfig`). */
 export interface OutboxConfig {
   readonly table: string;
   readonly schema: string | null;
   readonly batchSize: number;
-  /** Бюджет серии проходов «досуха» за тик; 0 — один проход. */
+  /** Budget of a series of "drain" passes per tick; 0 means one pass. */
   readonly drainBudgetMs: number;
   readonly dispatchConcurrency: number;
   readonly maxAttempts: number;
@@ -17,7 +17,7 @@ export interface OutboxConfig {
   readonly backoffMaxMs: number;
   readonly backoffMultiplier: number;
   readonly backpressureDelayMs: number;
-  /** ⌈batchSize / dispatchConcurrency⌉ волн по `deliveryTimeoutMs`. */
+  /** ⌈batchSize / dispatchConcurrency⌉ waves of `deliveryTimeoutMs`. */
   readonly worstPassMs: number;
   readonly reclaimStuckAfterMs: number;
   readonly publishedRetentionMs: number;

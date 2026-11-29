@@ -1,7 +1,7 @@
-/** Группа типов, за доставкой которых следят (`OutboxStallWatch`). */
+/** A group of types whose delivery is watched (`OutboxStallWatch`). */
 export interface OutboxStallGroup {
-  /** Типы группы; пустой список — отказ (группа молчала бы всегда). */
+  /** Group types; an empty list is refused (the group would always be silent). */
   readonly eventTypes: readonly string[];
-  /** Ждёт дольше — уведомление `stalled`. */
+  /** Waiting longer gives a `stalled` notice. */
   readonly lagMs: number;
 }

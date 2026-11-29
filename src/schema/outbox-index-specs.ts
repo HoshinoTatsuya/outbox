@@ -4,17 +4,17 @@ import type { OutboxIndexSpec } from './outbox-index-spec.type';
 import type { OutboxTableOptions } from './outbox-table-options.type';
 
 /**
- * Индексы таблицы — ОДИН список для схемы drizzle, DDL и проверки базы
- * (`OutboxStore.checkIndexes`): три места, которые иначе расходились бы по
- * одному. Необязательные индексы — когда задано их имя: индекс окна слияния
- * (опция `coalescing`), порядка внутри агрегата (`ordering`) и справедливости
+ * Table indexes: ONE list for the drizzle schema, DDL and the database check
+ * (`OutboxStore.checkIndexes`): three places that would otherwise drift apart one
+ * by one. Optional indexes exist when their name is set: the coalescing window index
+ * (the `coalescing` option), the order within an aggregate (`ordering`) and fairness
  * (`fairness`).
  */
 export const outboxIndexSpecs = (
   options: Pick<OutboxTableOptions, 'name' | 'indexNames'>,
 ): OutboxIndexSpec[] => {
   const names = outboxIndexNames(options);
-  // Строки, которые захват ещё может забрать: по ним — частичные индексы захвата.
+  // Rows the claim can still take: the partial claim indexes cover them.
   const CLAIMABLE = [OUTBOX_STATUS.pending, OUTBOX_STATUS.dispatching] as const;
   const specs: OutboxIndexSpec[] = [
     {

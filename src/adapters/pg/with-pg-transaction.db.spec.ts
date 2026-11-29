@@ -10,13 +10,13 @@ import {
 import { withPgTransaction } from './with-pg-transaction';
 
 /**
- * Обрыв соединения сервером, пока работа держит его без запроса. pg-pool при
- * выдаче соединения снимает свой обработчик `'error'`, и без своего обработчика
- * на время выдачи событие уходит необработанным — процесс падает. Обрывает и
- * `idle_in_transaction_session_timeout`, который README требует включать всем
- * ролям: это штатный путь, а не авария.
+ * A server disconnect while the work holds the connection without a query. pg-pool
+ * removes its own `'error'` handler on checkout, and without our own handler
+ * during the checkout the event goes unhandled and the process crashes. It is also terminated by
+ * `idle_in_transaction_session_timeout`, which the README asks to enable for all
+ * roles: this is a regular path, not an accident.
  */
-describeDb('withPgTransaction: сервер оборвал соединение во время работы', () => {
+describeDb('withPgTransaction: the server closed the connection during the work', () => {
   let database: TestDatabase;
 
   beforeAll(async () => {
@@ -27,7 +27,7 @@ describeDb('withPgTransaction: сервер оборвал соединение 
     await database?.drop();
   });
 
-  it('pg_terminate_backend, пока работа ждёт: вызов отказывает, процесс жив, соединение не вернулось в пул', async () => {
+  it('pg_terminate_backend while the work waits: the call fails, the process lives, the connection did not go back to the pool', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       const failure = await rejectionOf(
@@ -36,7 +36,7 @@ describeDb('withPgTransaction: сервер оборвал соединение 
           const pid = (rows[0] as { pid: number }).pid;
           await database.pool.query('SELECT pg_terminate_backend($1)', [pid]);
           await pause(300);
-          return 'не дошло';
+          return 'never reached';
         }),
       );
       const next = await withPgTransaction(pool, async (tx) => (await tx.execute('SELECT 1 AS one')).rows);
@@ -51,7 +51,7 @@ describeDb('withPgTransaction: сервер оборвал соединение 
     }
   });
 
-  it('pg_terminate_backend: оборванное соединение уничтожено — в пуле ноль соединений сразу после отказа', async () => {
+  it('pg_terminate_backend: the closed connection is destroyed, zero connections in the pool right after the failure', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       await rejectionOf(
@@ -68,14 +68,14 @@ describeDb('withPgTransaction: сервер оборвал соединение 
     }
   });
 
-  it('idle_in_transaction_session_timeout сработал посреди работы: отказ с кодом сервера, а не падение процесса', async () => {
+  it('idle_in_transaction_session_timeout fired in the middle of the work: a failure with the server code, not a process crash', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       const failure = await rejectionOf(
         withPgTransaction(pool, async (tx) => {
           await tx.execute("SET LOCAL idle_in_transaction_session_timeout = '300ms'");
           await pause(800);
-          return 'не дошло';
+          return 'never reached';
         }),
       );
 

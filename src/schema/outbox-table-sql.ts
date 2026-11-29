@@ -8,19 +8,19 @@ import { outboxConstraintName } from './outbox-constraint-name';
 import { outboxIndexSpecs } from './outbox-index-specs';
 import type { OutboxTableOptions } from './outbox-table-options.type';
 
-/** Разделитель инструкций в миграциях drizzle-kit. */
+/** Statement separator in drizzle-kit migrations. */
 const BREAKPOINT = '--> statement-breakpoint';
 
 /**
- * DDL таблицы для ручной миграции (`drizzle-kit generate --custom`, pg-migrate
- * и т. п.): CREATE TABLE и индексы, разделённые `--> statement-breakpoint`.
- * Совпадение со схемой `defineOutboxTable` с теми же опциями держит db-спека.
- * `gen_random_uuid()` — встроенная функция PG13+: DEFAULT из uuid-ossp ронял
- * бы миграцию на чистой базе, где расширение ещё не создано.
+ * Table DDL for a manual migration (`drizzle-kit generate --custom`, pg-migrate
+ * and so on): CREATE TABLE and indexes separated by `--> statement-breakpoint`.
+ * The match with the `defineOutboxTable` schema with the same options is held by the db spec.
+ * `gen_random_uuid()` is a PG13+ built-in function: a DEFAULT from uuid-ossp would fail
+ * the migration on a clean database where the extension is not created yet.
  */
 export const outboxTableSql = (options: OutboxTableOptions): string => {
-  // Имя — идентификатор до 63 знаков: длиннее Postgres молча обрезал бы, и
-  // таблица жила бы под другим именем, чем у хранилища.
+  // The name is an identifier of up to 63 characters: Postgres would silently truncate a longer one, and
+  // the table would live under a different name than the store uses.
   identifier('name', options.name);
   if (options.primaryKeyName !== undefined) {
     outboxConstraintName('primaryKeyName', options.primaryKeyName);

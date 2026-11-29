@@ -1,12 +1,12 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Порядок доставки (опция хранилища `ordering`). Без опции порядка по ключу нет. */
+/** Delivery order (the `ordering` store option). Without the option there is no per-key order. */
 export const OUTBOX_ORDERING = {
   /**
-   * FIFO по агрегату (`aggregate_type` + `aggregate_id`): захват берёт только
-   * СТАРЕЙШЕЕ недоставленное событие агрегата, и пока оно в доставке или на
-   * повторе, следующие ждут. Нужен индекс `indexNames.aggregateOrder`. DEAD и
-   * REJECTED очередь агрегата не держат: после них идёт следующее событие.
+   * FIFO per aggregate (`aggregate_type` + `aggregate_id`): the claim takes only the
+   * OLDEST undelivered event of an aggregate, and while it is being delivered or
+   * retried, the following ones wait. Needs the `indexNames.aggregateOrder` index. DEAD and
+   * REJECTED do not hold the aggregate queue: the next event goes after them.
    */
   aggregate: 'aggregate',
 } as const;

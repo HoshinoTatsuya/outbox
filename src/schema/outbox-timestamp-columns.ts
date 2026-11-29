@@ -2,26 +2,26 @@ import { customType } from 'drizzle-orm/pg-core';
 import { types } from 'pg';
 import { outboxValueText } from '../errors/outbox-value-text';
 
-/** Ширина полей стенного времени `YYYY-MM-DD HH:MM:SS.mmm`. */
+/** Field widths of the wall time `YYYY-MM-DD HH:MM:SS.mmm`. */
 const WIDTH = { year: 4, part: 2, milliseconds: 3 } as const;
 
 const pad = (value: number, width: number = WIDTH.part): string => String(value).padStart(width, '0');
 
 /**
- * Значение колонки времени — момент: Invalid Date (и не-Date из `as any`) —
- * отказ здесь, с причиной, а не литерал «0NaN-0NaN-…», который отверг бы
- * сервер в тексте чужого INSERT.
+ * A time column value is a moment: Invalid Date (and a non-Date from `as any`) is
+ * refused here, with a reason, instead of the literal "0NaN-0NaN-…" the server
+ * would reject in the text of someone else's INSERT.
  */
 const moment = (value: unknown): Date => {
   if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
     throw new RangeError(
-      `outbox: время — Invalid Date: в колонку времени передан не момент (${outboxValueText(value)})`,
+      `outbox: time is Invalid Date: a time column was given something that is not a moment (${outboxValueText(value)})`,
     );
   }
   return value;
 };
 
-/** Момент как стенное время зоны процесса, без смещения. */
+/** A moment as wall time of the process zone, without an offset. */
 export const formatLocalTimestamp = (value: Date): string => {
   moment(value);
   return (
@@ -31,15 +31,15 @@ export const formatLocalTimestamp = (value: Date): string => {
   );
 };
 
-/** Число (`±infinity` от парсера драйвера) → Date: объявленный тип колонки — Date. */
+/** A number (`±infinity` from the driver parser) → Date: the declared column type is Date. */
 const asDate = (parsed: unknown): Date => (parsed instanceof Date ? parsed : new Date(Number(parsed)));
 
 /**
- * `timestamp WITHOUT time zone`, прочитанный и записанный как МЕСТНОЕ время
- * процесса — как у драйвера pg и TypeORM. `timestamp()` из pg-core трактует
- * naive-значение как UTC и сдвигает ось на разницу зон молча. Разбор — парсером
- * драйвера; `dataType` — ровно `timestamp`, чтобы снимок drizzle-kit не видел
- * смены типа у колонки, объявленной так раньше.
+ * `timestamp WITHOUT time zone` read and written as the LOCAL time of the
+ * process, as the pg driver and TypeORM do. `timestamp()` from pg-core treats
+ * a naive value as UTC and silently shifts the axis by the zone difference. Parsing uses the driver
+ * parser; `dataType` is exactly `timestamp`, so that the drizzle-kit snapshot sees no
+ * type change for a column declared that way before.
  */
 export const naiveLocalTimestamp = customType<{ data: Date; driverData: string | Date | number }>({
   dataType: () => 'timestamp',
@@ -51,7 +51,7 @@ export const naiveLocalTimestamp = customType<{ data: Date; driverData: string |
   },
 });
 
-/** `timestamp with time zone` с тем же типом данных (Date), что и naive-колонка. */
+/** `timestamp with time zone` with the same data type (Date) as the naive column. */
 export const zonedTimestamp = customType<{ data: Date; driverData: string | Date | number }>({
   dataType: () => 'timestamp with time zone',
   fromDriver: (value) =>

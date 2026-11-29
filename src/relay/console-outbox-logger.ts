@@ -1,6 +1,6 @@
 import type { OutboxLogger } from '../types/outbox-logger.type';
 
-/** Журнал по умолчанию — `console`. */
+/** The default logger: `console`. */
 export const consoleOutboxLogger: OutboxLogger = {
   log: (message) => console.log(message),
   warn: (message) => console.warn(message),

@@ -1,6 +1,6 @@
 import type { OutboxMessage } from './outbox-message.type';
 
-/** Окончательный отказ получателя по событию и его причина. */
+/** The receiver's final refusal of an event and its reason. */
 export interface OutboxRejection {
   readonly message: OutboxMessage;
   readonly reason: string;

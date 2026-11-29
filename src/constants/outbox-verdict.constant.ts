@@ -1,22 +1,22 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Вердикт по неудачной доставке (`OutboxClassifier`): что сделать с событием.
+ * The verdict on a failed delivery (`OutboxClassifier`): what to do with the event.
  */
 export const OUTBOX_VERDICT = {
-  /** Сбой транспорта или получателя: попытка тратится, повтор с backoff. */
+  /** A transport or receiver failure: the attempt is spent, retry with backoff. */
   retry: 'retry',
   /**
-   * Получатель перегружен и просит повторить позже: попытка НЕ тратится,
-   * событие возвращается на паузу, тип события до её конца не захватывается.
+   * The receiver is overloaded and asks to retry later: the attempt is NOT spent,
+   * the event goes back for a pause, the event type is not claimed until it ends.
    */
   defer: 'defer',
   /**
-   * Получатель отказал окончательно. С опцией `rejected` — статус REJECTED
-   * сразу; без неё — как `retry` (без опции нет статуса, куда его положить).
+   * The receiver refused for good. With the `rejected` option, status REJECTED
+   * at once; without it, like `retry` (without the option there is no status to put it in).
    */
   reject: 'reject',
-  /** Целевое состояние у получателя уже достигнуто («уже есть») — доставлено. */
+  /** The target state at the receiver is already reached ("already exists"): delivered. */
   satisfied: 'satisfied',
 } as const;
 

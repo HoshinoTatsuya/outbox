@@ -574,7 +574,7 @@ CREATE INDEX "app_outbox_events_claim_order_idx" ON "app_outbox_events" USING bt
 `OUTBOX_COALESCING_DEFAULTS`. Помощники: `resolveOutboxConfig`, `outboxBackoffMs`, `outboxErrorText` (не бросает),
 `naiveLocalTimestamp`/`zonedTimestamp` (построители колонок), `outboxDeliveryKey` (`/bullmq`, `/webhook`).
 
-Ошибки (тексты сейчас на русском; сверяйте класс и поля):
+Ошибки (тексты на английском; сверяйте класс и поля, а не текст):
 
 | Класс | Когда |
 |---|---|

@@ -1,9 +1,9 @@
-/** Что доставка получает вторым аргументом. */
+/** What the delivery gets as the second argument. */
 export interface OutboxDeliveryContext {
   /**
-   * Срабатывает по потолку `deliveryTimeoutMs`: запрос стоит прервать. Релей
-   * НЕ ждёт доставку после потолка, поэтому проигнорированный сигнал не держит
-   * проход — только оставляет запрос висеть у получателя.
+   * Fires at the `deliveryTimeoutMs` ceiling: the request should be aborted. The relay
+   * does NOT wait for the delivery after the ceiling, so an ignored signal does not hold
+   * the pass; it only leaves the request hanging at the receiver.
    */
   readonly signal: AbortSignal;
 }

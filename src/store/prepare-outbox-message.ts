@@ -9,9 +9,9 @@ import type { OutboxPrepared } from './outbox-prepared.type';
 import { outboxTextField } from './outbox-text-field';
 
 /**
- * Проверка события до записи: отказ здесь — до первого запроса и с понятной
- * причиной, а не изнутри INSERT, откатывающего транзакцию вызывающего.
- * Payload сериализуется один раз — результат идёт в INSERT.
+ * Checking an event before the write: a refusal here comes before the first query and with a clear
+ * reason, not from inside the INSERT that rolls back the caller's transaction.
+ * The payload is serialised once; the result goes into the INSERT.
  */
 export const prepareOutboxMessage = (
   config: OutboxConfig,
@@ -19,8 +19,8 @@ export const prepareOutboxMessage = (
   now: Date,
   ambient: Readonly<Record<string, unknown>> | undefined,
 ): OutboxPrepared => {
-  // Ключевые поля — до payload: их отказ из INSERT (varchar переполнен, NULL в
-  // NOT NULL, NUL) откатывал бы транзакцию вызывающего, не называя поле.
+  // Key fields before the payload: their failure from the INSERT (varchar overflow, NULL in
+  // NOT NULL, NUL) would roll back the caller's transaction without naming the field.
   outboxTextField(
     'outbox.enqueue',
     'aggregateType',
@@ -37,7 +37,7 @@ export const prepareOutboxMessage = (
       message.maxAttempts > POSTGRES_LIMIT.int4Max)
   ) {
     throw new RangeError(
-      `outbox.enqueue: maxAttempts — целое ≥ 1, получено ${outboxValueText(message.maxAttempts)}`,
+      `outbox.enqueue: maxAttempts — expected an integer ≥ 1, got ${outboxValueText(message.maxAttempts)}`,
     );
   }
   if (message.id !== undefined) {
@@ -45,20 +45,22 @@ export const prepareOutboxMessage = (
       typeof message.id !== 'string' ||
       !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(message.id)
     ) {
-      throw new RangeError(`outbox.enqueue: id — uuid, получено ${outboxValueText(message.id)}`);
+      throw new RangeError(`outbox.enqueue: id — expected a uuid, got ${outboxValueText(message.id)}`);
     }
     if (config.coalescing?.rules[message.eventType] !== undefined) {
       throw new RangeError(
-        `outbox.enqueue: id у типа со слиянием (${message.eventType}) — событие растворится в окне, держать id нечему`,
+        `outbox.enqueue: id on a coalescing type (${message.eventType}) — the event dissolves in the window, there is nothing to hold the id`,
       );
     }
   }
   const deliverAt = message.deliverAt;
   if (deliverAt !== undefined && !(deliverAt instanceof Date && !Number.isNaN(deliverAt.getTime()))) {
-    throw new RangeError(`outbox.enqueue: deliverAt — Date, получено ${outboxValueText(deliverAt)}`);
+    throw new RangeError(`outbox.enqueue: deliverAt — expected a Date, got ${outboxValueText(deliverAt)}`);
   }
   if (message.headers !== undefined && !config.headers) {
-    throw new RangeError('outbox.enqueue: заголовки события без опции headers — колонки для них нет');
+    throw new RangeError(
+      'outbox.enqueue: event headers without the headers option: there is no column for them',
+    );
   }
   return {
     message,

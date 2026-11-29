@@ -12,47 +12,47 @@ import type { OutboxBacklogStats } from '../types/outbox-backlog-stats.type';
 import type { OutboxLogger } from '../types/outbox-logger.type';
 import type { OutboxMetrics } from '../types/outbox-metrics.type';
 
-/** Миллисекунд в секунде: метрики — в секундах. */
+/** Milliseconds in a second: metrics are in seconds. */
 const MS_PER_SECOND = 1_000;
 
-/** Зависимости обслуживания. */
+/** Maintenance dependencies. */
 export interface OutboxMaintenanceDeps {
   readonly store: OutboxStore;
   readonly metrics?: OutboxMetrics;
-  /** Уведомления о застое; его группы получают свой «ждёт с» в метрике. */
+  /** Stall notices; its groups get their own "waiting since" in the metric. */
   readonly stallWatch?: OutboxStallWatch;
   readonly logger?: OutboxLogger;
   readonly clock?: () => Date;
   /**
-   * `ANALYZE` таблицы после всплеска backlog'а: PENDING ≥ `minPending` и в
-   * `factor` раз больше, чем при прошлом ANALYZE этого процесса (отсчёт
-   * сбрасывается спадом ниже `minPending / factor`). Устаревшая
-   * статистика ведёт захват через всю неготовую голову индекса порядка.
-   * По умолчанию `{ minPending: 10_000, factor: 10 }`; `false` — выключено.
-   * Отказ (нет прав владельца таблицы) — одна запись в журнал, дальше выключено.
+   * `ANALYZE` of the table after a backlog spike: PENDING ≥ `minPending` and
+   * `factor` times more than at the previous ANALYZE of this process (the count
+   * resets when it drops below `minPending / factor`). Stale
+   * statistics lead the claim through the whole not-ready head of the order index.
+   * Default `{ minPending: 10_000, factor: 10 }`; `false` turns it off.
+   * A failure (no table owner rights) gives one log entry, and then it is off.
    */
   readonly analyzeOnSurge?: { readonly minPending: number; readonly factor: number } | false;
 }
 
-/** Периоды таймеров обслуживания. */
+/** Maintenance timer periods. */
 export interface OutboxMaintenanceIntervals {
-  /** Опрос backlog'а в метрики (как период скрейпа). */
+  /** Backlog polling into metrics (like the scrape period). */
   readonly backlogIntervalMs: number;
-  /** Прунинг доставленных старше ретеншна. */
+  /** Pruning of delivered messages older than retention. */
   readonly pruneIntervalMs: number;
 }
 
 const interval = (field: string, value: number): number => {
   if (!Number.isInteger(value) || value < 1 || value > TIMER_MAX_DELAY_MS) {
-    throw new OutboxConfigError(field, `ожидалось целое от 1 до ${TIMER_MAX_DELAY_MS}`);
+    throw new OutboxConfigError(field, `expected an integer from 1 to ${TIMER_MAX_DELAY_MS}`);
   }
   return value;
 };
 
 /**
- * Обслуживание outbox отдельно от релея — backlog и прунинг нужны, даже когда
- * доставлять нечего. Идёт на каждой реплике: прунинг ограничен и идемпотентен,
- * у gauge каждой реплики свой ряд.
+ * Outbox maintenance separate from the relay: backlog and pruning are needed even when
+ * there is nothing to deliver. It runs on every replica: pruning is bounded and idempotent,
+ * the gauge of each replica has its own series.
  */
 export class OutboxMaintenance {
   private readonly _logger: OutboxLogger;
@@ -65,16 +65,16 @@ export class OutboxMaintenance {
 
   private _collecting: Promise<OutboxBacklogStats | null> | null = null;
 
-  /** Порт метрик без бросков: сбор зовётся из таймера, бросок уронил бы процесс. */
+  /** A metrics port without throws: collection is called from a timer, a throw would crash the process. */
   private readonly _metrics: OutboxMetrics | undefined;
 
-  /** PENDING при последнем ANALYZE; `null` — после спада или ещё не было. */
+  /** PENDING at the last ANALYZE; `null` after a drop or if there was none yet. */
   private _analyzedAtPending: number | null = null;
 
-  /** ANALYZE отказал (права): больше не пробуем, журнал не засоряем. */
+  /** ANALYZE failed (rights): we do not try again and do not flood the log. */
   private _analyzeDisabled = false;
 
-  /** Снятие горизонта отказало: одна запись в журнал. */
+  /** Reading the horizon failed: one log entry. */
   private _horizonFailed = false;
 
   public constructor(private readonly _deps: OutboxMaintenanceDeps) {
@@ -87,7 +87,7 @@ export class OutboxMaintenance {
       if (!Number.isFinite(surge.factor) || surge.factor <= 1) {
         throw new OutboxConfigError(
           'analyzeOnSurge.factor',
-          `ожидалось число > 1, получено ${outboxValueText(surge.factor)}`,
+          `expected a number > 1, got ${outboxValueText(surge.factor)}`,
         );
       }
     }
@@ -97,10 +97,10 @@ export class OutboxMaintenance {
     const backlogMs = interval('backlogIntervalMs', intervals.backlogIntervalMs);
     const pruneMs = interval('pruneIntervalMs', intervals.pruneIntervalMs);
     if (this._timers.length > 0) {
-      throw new Error('outbox: обслуживание уже запущено');
+      throw new Error('outbox: maintenance is already started');
     }
-    // Свежесть — с момента старта: сбор, не прошедший ни разу после выкатки, —
-    // тот же отказ, что сбор, переставший проходить.
+    // Freshness counts from the start: a collection that never succeeded after a rollout is
+    // the same failure as a collection that stopped succeeding.
     this._metrics?.collected(this._clock().getTime() / MS_PER_SECOND);
     this._timers = [
       setInterval(() => {
@@ -116,10 +116,10 @@ export class OutboxMaintenance {
   }
 
   /**
-   * Снять таймеры и дождаться идущих сбора и прунинга. `deadlineMs` — потолок
-   * ожидания (как у `OutboxRelay.stop`): зависший запрос (база не отвечает) иначе
-   * держал бы остановку процесса без предела. По дедлайну — предупреждение и
-   * возврат; идущий запрос доигрывает сам.
+   * Clear the timers and wait for the running collection and pruning. `deadlineMs` is the wait
+   * ceiling (as in `OutboxRelay.stop`): a hung query (the database does not answer) would otherwise
+   * hold the process stop without a limit. At the deadline, a warning and
+   * return; the running query finishes on its own.
    */
   public async stop(options: { readonly deadlineMs?: number } = {}): Promise<void> {
     const { deadlineMs } = options;
@@ -127,7 +127,7 @@ export class OutboxMaintenance {
       deadlineMs !== undefined &&
       (!Number.isInteger(deadlineMs) || deadlineMs < 0 || deadlineMs > TIMER_MAX_DELAY_MS)
     ) {
-      throw new OutboxConfigError('deadlineMs', `ожидалось целое от 0 до ${TIMER_MAX_DELAY_MS}`);
+      throw new OutboxConfigError('deadlineMs', `expected an integer from 0 to ${TIMER_MAX_DELAY_MS}`);
     }
     for (const timer of this._timers) {
       clearInterval(timer);
@@ -148,8 +148,8 @@ export class OutboxMaintenance {
       ]);
       if (outcome === 'expired') {
         this._logger.warn(
-          `[outbox] остановка обслуживания: идущие сбор или прунинг не завершились за ${deadlineMs} мс — ` +
-            'обслуживание отпущено, запрос доиграет сам',
+          `[outbox] maintenance stop: the running collection or pruning did not finish within ${deadlineMs} ms; ` +
+            'maintenance released, the query will finish on its own',
         );
       }
     } finally {
@@ -158,13 +158,13 @@ export class OutboxMaintenance {
   }
 
   /**
-   * Снимок backlog'а → метрики и наблюдение за застоем. Отказ — запись в
-   * журнал и `null`; отметка `collected` тогда НЕ ставится, и правило свежести
-   * видит, что сбор встал.
+   * Backlog snapshot → metrics and stall watch. A failure gives a log entry
+   * and `null`; the `collected` mark is NOT set then, and the freshness rule
+   * sees that collection stopped.
    */
   public async collect(): Promise<OutboxBacklogStats | null> {
-    // Single-flight: на большом backlog'е count(*) длится дольше периода, и
-    // сборы иначе наслаивались бы, выедая пул соединений вместе с релеем.
+    // Single-flight: on a large backlog count(*) takes longer than the period, and
+    // collections would otherwise pile up, eating the connection pool together with the relay.
     if (this._collecting !== null) {
       return await this._collecting;
     }
@@ -181,13 +181,13 @@ export class OutboxMaintenance {
     try {
       stats = await store.backlogStats(stallWatch?.watchedGroups() ?? {});
     } catch (error) {
-      this._logger.error(`[outbox] сбор backlog'а не удался: ${outboxErrorText(error)}`, error);
+      this._logger.error(`[outbox] backlog collection failed: ${outboxErrorText(error)}`, error);
       return null;
     }
     const now = this._clock().getTime();
-    // Нет PENDING — 0; время, которое не определилось (Invalid Date из
-    // ±infinity в колонке), — +Inf: «не смогли определить» обязано сработать
-    // правилом «старше порога», а не выглядеть свежей очередью.
+    // No PENDING gives 0; a time that could not be determined (Invalid Date from
+    // ±infinity in the column) gives +Inf: "could not determine" must fire the
+    // "older than the threshold" rule, not look like a fresh queue.
     const ageSeconds = (at: Date | null): number => {
       if (at === null) {
         return 0;
@@ -207,15 +207,15 @@ export class OutboxMaintenance {
     try {
       await stallWatch?.observe(stats, now);
     } catch (error) {
-      // Сбор вызывается из таймера: отклонение здесь уронило бы процесс.
-      this._logger.error(`[outbox] наблюдение за застоем не удалось: ${outboxErrorText(error)}`, error);
+      // Collection is called from a timer: a rejection here would crash the process.
+      this._logger.error(`[outbox] stall watch failed: ${outboxErrorText(error)}`, error);
     }
     await this._observeHorizon(now);
     await this._analyzeOnSurge(stats.pending);
     return stats;
   }
 
-  /** Горизонт очистки — в метрику и наблюдение, если кому-то нужен. Отказ — одна запись в журнал. */
+  /** The cleanup horizon goes to the metric and the watch, if anyone needs it. A failure gives one log entry. */
   private async _observeHorizon(now: number): Promise<void> {
     const { store, stallWatch } = this._deps;
     if (this._metrics?.horizon === undefined && stallWatch?.wantsHorizon() !== true) {
@@ -229,20 +229,20 @@ export class OutboxMaintenance {
     } catch (error) {
       if (!this._horizonFailed) {
         this._horizonFailed = true;
-        this._logger.warn(`[outbox] снять горизонт очистки не удалось: ${outboxErrorText(error)}`);
+        this._logger.warn(`[outbox] reading the cleanup horizon failed: ${outboxErrorText(error)}`);
       }
     }
   }
 
-  /** ANALYZE после всплеска backlog'а (`analyzeOnSurge`). */
+  /** ANALYZE after a backlog spike (`analyzeOnSurge`). */
   private async _analyzeOnSurge(pending: number): Promise<void> {
     const surge = this._deps.analyzeOnSurge ?? { minPending: 10_000, factor: 10 };
     if (surge === false || this._analyzeDisabled) {
       return;
     }
     if (pending < surge.minPending) {
-      // Гистерезис: отсчёт сбрасывает только СПАД (ниже minPending / factor), а
-      // не колебание вокруг порога — иначе каждый переход порога давал ANALYZE.
+      // Hysteresis: only a DROP (below minPending / factor) resets the count, not
+      // oscillation around the threshold; otherwise every threshold crossing would give an ANALYZE.
       if (pending < surge.minPending / surge.factor) {
         this._analyzedAtPending = null;
       }
@@ -254,26 +254,26 @@ export class OutboxMaintenance {
     try {
       await this._deps.store.analyze();
       this._analyzedAtPending = pending;
-      this._logger.log(`[outbox] ANALYZE после всплеска backlog'а: PENDING ${pending}`);
+      this._logger.log(`[outbox] ANALYZE after a backlog spike: PENDING ${pending}`);
     } catch (error) {
       this._analyzeDisabled = true;
       this._logger.warn(
-        `[outbox] ANALYZE после всплеска не удался и больше не пробуется: ${outboxErrorText(error)} — ` +
-          'нужны права владельца таблицы (или MAINTAIN), иначе статистику обновляет только автовакуум',
+        `[outbox] ANALYZE after a spike failed and will not be tried again: ${outboxErrorText(error)}; ` +
+          'it needs table owner rights (or MAINTAIN), otherwise only autovacuum updates statistics',
       );
     }
   }
 
   /**
-   * Прунинг PUBLISHED и REJECTED старше ретеншна: ограниченными DELETE, не
-   * больше `pruneMaxBatchesPerRun` за запуск. Single-flight: запуск, пришедший
-   * во время прежнего, получает его итог. Отказ — запись в журнал, итог —
-   * сколько успели удалить.
+   * Pruning of PUBLISHED and REJECTED older than retention: with bounded DELETEs, at
+   * most `pruneMaxBatchesPerRun` per run. Single-flight: a run that comes
+   * during the previous one gets its result. A failure gives a log entry, the result is
+   * how much was deleted so far.
    *
-   * Упор в потолок запуска, после которого старше ретеншна ещё что-то есть, —
-   * предупреждение и `metrics.pruned(n, true)`: потолок × частота запусков —
-   * предел темпа событий (100 тыс. за 6 ч ≈ 4.6 события/с), выше него таблица
-   * растёт бесконечно, а журнал раньше писал бодрое «удалено 100000».
+   * Hitting the run ceiling with something older than retention still left gives
+   * a warning and `metrics.pruned(n, true)`: the ceiling × run frequency is the
+   * limit of the event rate (100 thousand per 6 h ≈ 4.6 events/s); above it the table
+   * grows forever, while the log used to write a cheerful "deleted 100000".
    */
   public async prune(): Promise<number> {
     if (this._pruning !== null) {
@@ -303,16 +303,16 @@ export class OutboxMaintenance {
       }
       capped = full === pruneMaxBatchesPerRun && (await store.hasPrunable(cutoff));
     } catch (error) {
-      this._logger.error(`[outbox] прунинг не удался (удалено ${total}): ${outboxErrorText(error)}`, error);
+      this._logger.error(`[outbox] pruning failed (deleted ${total}): ${outboxErrorText(error)}`, error);
     }
     if (capped) {
       this._logger.warn(
-        `[outbox] прунинг упёрся в потолок запуска: удалено ${total} (pruneBatchSize ${pruneBatchSize} × ` +
-          `pruneMaxBatchesPerRun ${pruneMaxBatchesPerRun}), доставленных старше ретеншна ещё больше — ` +
-          'таблица растёт; поднять потолок или запускать прунинг чаще',
+        `[outbox] pruning hit the run ceiling: deleted ${total} (pruneBatchSize ${pruneBatchSize} × ` +
+          `pruneMaxBatchesPerRun ${pruneMaxBatchesPerRun}), there are more delivered messages older than retention; ` +
+          'the table grows; raise the ceiling or run pruning more often',
       );
     } else if (total > 0) {
-      this._logger.log(`[outbox] удалено доставленных событий: ${total}`);
+      this._logger.log(`[outbox] delivered events deleted: ${total}`);
     }
     this._metrics?.pruned?.(total, capped);
     return total;

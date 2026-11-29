@@ -1,29 +1,29 @@
 import type { OUTBOX_STALL_NOTICE } from '../constants/outbox-stall-notice.constant';
 import type { OutboxHorizon } from './outbox-horizon.type';
 
-/** Уведомление `OutboxStallWatch`: текст и канал — у вызывающего. */
+/** An `OutboxStallWatch` notice: the text and the channel belong to the caller. */
 export type OutboxStallNotice =
   | {
       readonly kind: typeof OUTBOX_STALL_NOTICE.stalled;
       readonly group: string;
       /**
-       * Сколько ждёт старейшее событие группы; `NaN` — время ожидания не
-       * определилось (`±infinity` в колонке времени): это тоже застой.
+       * How long the oldest event of the group has been waiting; `NaN` means the wait time could not
+       * be determined (`±infinity` in a time column): that is a stall too.
        */
       readonly lagMs: number;
-      /** Напоминание о том же эпизоде. */
+      /** A reminder about the same episode. */
       readonly repeat: boolean;
-      /** PENDING всей таблицы. */
+      /** PENDING of the whole table. */
       readonly pending: number;
-      /** PENDING этой группы; `null` — снимок без `pendingByGroup` (собран вручную). */
+      /** PENDING of this group; `null` means a snapshot without `pendingByGroup` (assembled by hand). */
       readonly groupPending: number | null;
     }
   | {
       readonly kind: typeof OUTBOX_STALL_NOTICE.recovered;
       readonly group: string;
-      /** PENDING всей таблицы. */
+      /** PENDING of the whole table. */
       readonly pending: number;
-      /** PENDING этой группы; `null` — снимок без `pendingByGroup`. */
+      /** PENDING of this group; `null` means a snapshot without `pendingByGroup`. */
       readonly groupPending: number | null;
     }
   | { readonly kind: typeof OUTBOX_STALL_NOTICE.deadLetters; readonly added: number; readonly total: number }

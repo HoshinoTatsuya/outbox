@@ -2,53 +2,53 @@ import type { OutboxIdDefault } from '../types/outbox-id-default.type';
 import type { OutboxTimestampMode } from '../types/outbox-timestamp-mode.type';
 
 /**
- * Форма таблицы. Для таблицы, которая уже есть, значения обязаны повторять её
- * снимок drizzle-kit (имена PK и индексов, DEFAULT id, тип времени) — тогда
- * `drizzle-kit generate` не видит изменений.
+ * Table shape. For a table that already exists, the values must repeat its
+ * drizzle-kit snapshot (PK and index names, id DEFAULT, time type); then
+ * `drizzle-kit generate` sees no changes.
  */
 export interface OutboxTableOptions {
   readonly name: string;
   /**
-   * Схема Postgres таблицы (`"схема"."имя"` в DDL, `pgSchema` в схеме drizzle);
-   * не задана — без схемы, по `search_path`. Хранилищу — та же опция `schema`.
+   * Postgres schema of the table (`"schema"."name"` in DDL, `pgSchema` in the drizzle schema);
+   * not set means no schema, by `search_path`. The store uses the same `schema` option.
    */
   readonly schema?: string;
   readonly timestamps: OutboxTimestampMode;
-  /** Именованное ограничение PK; не задано — PRIMARY KEY колонки (`<имя>_pkey`). */
+  /** A named PK constraint; not set means a column PRIMARY KEY (`<name>_pkey`). */
   readonly primaryKeyName?: string;
-  /** По умолчанию `gen_random_uuid()`. */
+  /** `gen_random_uuid()` by default. */
   readonly idDefault?: OutboxIdDefault;
   readonly indexNames?: {
-    /** Захват и backlog: (status, next_attempt_at). */
+    /** Claim and backlog: (status, next_attempt_at). */
     readonly statusNextAttempt?: string;
-    /** Прунинг: (status, published_at). */
+    /** Pruning: (status, published_at). */
     readonly statusPublishedAt?: string;
     /**
-     * Порядок захвата: (created_at, id) ТОЛЬКО по строкам PENDING и DISPATCHING
-     * (частичный). Без него захват на большом backlog'е сортирует весь готовый
-     * backlog на каждом опросе: замер на 1 млн строк — 286 мс против 4,7 мс.
+     * Claim order: (created_at, id) ONLY over PENDING and DISPATCHING rows
+     * (partial). Without it, a claim on a large backlog sorts the whole ready
+     * backlog on every poll: measured on 1 million rows, 286 ms versus 4.7 ms.
      */
     readonly claimOrder?: string;
-    /** Поиск окна слияния: (aggregate_id, event_type). Задан — индекс создаётся; нужен с опцией `coalescing`. */
+    /** Coalescing window lookup: (aggregate_id, event_type). Set means the index is created; needed with the `coalescing` option. */
     readonly aggregateEvent?: string;
     /**
-     * Порядок внутри агрегата: (aggregate_type, aggregate_id, created_at, id)
-     * по PENDING и DISPATCHING. Задан — индекс создаётся; нужен с опцией
-     * хранилища `ordering: OUTBOX_ORDERING.aggregate`.
+     * Order within an aggregate: (aggregate_type, aggregate_id, created_at, id)
+     * over PENDING and DISPATCHING. Set means the index is created; needed with the
+     * store option `ordering: OUTBOX_ORDERING.aggregate`.
      */
     readonly aggregateOrder?: string;
     /**
-     * Справедливость между типами агрегатов: (aggregate_type, created_at, id)
-     * по PENDING и DISPATCHING. Задан — индекс создаётся; нужен с опцией
-     * хранилища `fairness: OUTBOX_FAIRNESS.aggregateType`.
+     * Fairness between aggregate types: (aggregate_type, created_at, id)
+     * over PENDING and DISPATCHING. Set means the index is created; needed with the
+     * store option `fairness: OUTBOX_FAIRNESS.aggregateType`.
      */
     readonly fairness?: string;
   };
   /**
-   * Колонка `headers jsonb` (заголовки события: `traceparent` и т. п.). Включена —
-   * в схеме и DDL; хранилищу нужна та же опция `headers: true`. У существующей
-   * таблицы — миграцией `ALTER TABLE … ADD COLUMN headers jsonb` (без
-   * переписи таблицы).
+   * The `headers jsonb` column (event headers: `traceparent` and so on). When on, it is
+   * in the schema and the DDL; the store needs the same `headers: true` option. For an existing
+   * table, through the migration `ALTER TABLE … ADD COLUMN headers jsonb` (without
+   * rewriting the table).
    */
   readonly headers?: boolean;
 }

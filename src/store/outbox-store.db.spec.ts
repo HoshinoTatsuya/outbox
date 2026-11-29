@@ -37,10 +37,10 @@ import type { OutboxTransaction } from '../types/outbox-transaction.type';
 import { OutboxStore } from './outbox-store';
 
 const TABLE = 'ob_store';
-/** Момент далеко от настоящего: значение по умолчанию (`now()` сервера, часы теста) с ним не совпадёт. */
+/** A moment far from the present: a default value (the server `now()`, the test clock) will not match it. */
 const NOW = new Date('2026-11-01T12:00:00.000Z');
 const at = (offsetMs: number): Date => new Date(NOW.getTime() + offsetMs);
-/** Окно перехвата по умолчанию — выведено из потолка: 8 волн × 20 с + волна. */
+/** The default reclaim window, derived from the ceiling: 8 waves × 20 s + a wave. */
 const RECLAIM_MS = 180_000;
 const STUCK_BEFORE = at(-RECLAIM_MS);
 const JITTER = Math.floor(0.5 * OUTBOX_DEFAULTS.backoffBaseMs);
@@ -74,13 +74,13 @@ const newMessage = (label: string, maxAttempts?: number): NewOutboxMessage => ({
 });
 
 /**
- * Хранилище против Postgres 17: после каждой записи сверяется ПОЛНОЕ состояние
- * строки, прочитанное драйвером pg, а не только ответ метода. Гонки захвата
- * выстраиваются блокировками, а не «запустили параллельно»: без управления
- * порядком вызовы почти всегда сериализуются сами, и проверка зелена при любой
- * реализации.
+ * The store against Postgres 17: after each write the FULL state of the
+ * row as read by the pg driver is compared, not only the method answer. Claim races
+ * are set up with locks, not "started in parallel": without controlling the
+ * order the calls almost always serialise by themselves, and the check is green with any
+ * implementation.
  */
-describeDb('OutboxStore на настоящем Postgres', () => {
+describeDb('OutboxStore on a real Postgres', () => {
   let database: TestDatabase;
   let store: OutboxStore;
 
@@ -115,8 +115,8 @@ describeDb('OutboxStore на настоящем Postgres', () => {
     await pool().query(`TRUNCATE ${TABLE}, test_insert_statements`);
   });
 
-  describe('enqueue в транзакции вызывающего', () => {
-    it('коммит: полное состояние строк; created_at и next_attempt_at — переданные часы процесса, а не now() сервера', async () => {
+  describe('enqueue in the caller transaction', () => {
+    it('commit: the full row state; created_at and next_attempt_at are the given process clock, not the server now()', async () => {
       const result = await database.db.transaction((tx) =>
         store.enqueue(tx, [newMessage('s-1'), newMessage('s-2', 3)], NOW),
       );
@@ -144,8 +144,8 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rowOf(rows, 's-2')).toEqual(expected('s-2', 3));
     });
 
-    it('исключение после enqueue внутри транзакции: не остаётся ничего, наружу — исходный отказ', async () => {
-      const failure = new Error('сбой после записи события');
+    it('an exception after enqueue inside the transaction: nothing is left, the original failure goes outward', async () => {
+      const failure = new Error('failure after writing the event');
 
       await expect(
         enqueueInTransaction([newMessage('s-1'), newMessage('s-2')], () => {
@@ -157,7 +157,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(await insertStatements(pool(), TABLE)).toBe(0);
     });
 
-    it('пустой список: ни одного запроса', async () => {
+    it('an empty list: not a single query', async () => {
       const spy = spyExecutor(asTransaction(database.db));
 
       await expect(store.enqueue(spy.executor, [], NOW)).resolves.toEqual({
@@ -169,7 +169,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(spy.texts).toEqual([]);
     });
 
-    it('корневая база вместо транзакции — отказ до первого запроса, даже на пустом списке', async () => {
+    it('the root database instead of a transaction is refused before the first query, even on an empty list', async () => {
       const spy = spyExecutor(database.db);
       const root = spy.executor as unknown as OutboxTransaction;
 
@@ -180,7 +180,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
 
       const named = (error: unknown) => [
         (error as Error).name,
-        (error as Error).message.includes('нужна ТРАНЗАКЦИЯ'),
+        (error as Error).message.includes('TRANSACTION is required'),
       ];
       expect(errors.map(named)).toEqual([
         ['TypeError', true],
@@ -190,14 +190,14 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect((await read()).size).toBe(0);
     });
 
-    it('батчинг: insertBatchSize + 2 события — две инструкции INSERT в одной транзакции', async () => {
+    it('batching: insertBatchSize + 2 events give two INSERT statements in one transaction', async () => {
       const small = storeWith({ insertBatchSize: 3 });
       const events = Array.from({ length: 5 }, (_, i) => newMessage(`s-${i}`));
 
       await enqueueInTransaction(events, undefined, small);
 
-      // Строки считает база, а не карта по метке: INSERT без нарезки писал бы
-      // каждое событие в каждой инструкции, и карта схлопнула бы дубли.
+      // The database counts the rows, not a map by label: an INSERT without cutting would write
+      // every event in every statement, and the map would collapse the duplicates.
       const { rows } = await pool().query<{ total: number; distinct: number }>(
         `SELECT count(*)::int AS total, count(DISTINCT aggregate_id)::int AS distinct FROM ${TABLE}`,
       );
@@ -205,7 +205,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(await insertStatements(pool(), TABLE)).toBe(2);
     });
 
-    /** Отказ самой базы на строке `boom` — ограничение, которого проверки до записи не знают. */
+    /** A failure of the database itself on the `boom` row: a constraint the checks before the write do not know. */
     const withBoomCheck = async (work: () => Promise<void>): Promise<void> => {
       await pool().query(
         `ALTER TABLE ${TABLE} ADD CONSTRAINT ${TABLE}_no_boom CHECK (aggregate_id <> 'boom')`,
@@ -217,10 +217,10 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       }
     };
 
-    it('отказ ВТОРОГО батча откатывает и первый: enqueue бросает, транзакция целиком', async () => {
+    it('a failure of the SECOND batch rolls back the first too: enqueue throws, the whole transaction', async () => {
       const small = storeWith({ insertBatchSize: 3 });
       const events = Array.from({ length: 5 }, (_, i) => newMessage(`s-${i}`));
-      // Ограничение таблицы роняет вставку второго батча.
+      // A table constraint fails the insert of the second batch.
       events[4] = newMessage('boom');
 
       await withBoomCheck(async () => {
@@ -233,9 +233,9 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(await insertStatements(pool(), TABLE)).toBe(0);
     });
 
-    it('отказ enqueue: message — причина Postgres без параметров вставки', async () => {
-      // Полный батч, отказ — на ПЕРВОЙ строке: в тексте запроса обёртки drizzle
-      // оказались бы все строки с payload.
+    it('enqueue failure: the message is the Postgres reason without the insert parameters', async () => {
+      // A full batch, the failure is on the FIRST row: the query text of the drizzle wrapper
+      // would contain all the rows with the payload.
       const events = Array.from({ length: OUTBOX_DEFAULTS.insertBatchSize }, (_, i) => newMessage(`s-${i}`));
       events[0] = newMessage('boom');
 
@@ -253,8 +253,8 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       });
     });
 
-    it('вложенная транзакция внутри транзакции вызывающего: отказ внешней работы откатывает и её', async () => {
-      const failure = new Error('сбой после вложенной транзакции');
+    it('a nested transaction inside the caller transaction: a failure of the outer work rolls it back too', async () => {
+      const failure = new Error('failure after the nested transaction');
 
       await expect(
         database.db.transaction(async (tx) => {
@@ -266,7 +266,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect((await read()).size).toBe(0);
     });
 
-    it('payload: строка ложится jsonb-строкой; undefined, BigInt и неверный maxAttempts — отказ ДО запроса', async () => {
+    it('payload: a string goes in as a jsonb string; undefined, BigInt and an invalid maxAttempts are refused BEFORE the query', async () => {
       const spy = spyExecutor(asTransaction(database.db));
       const outcomes: Record<string, string> = {};
       const cases: Array<[string, NewOutboxMessage]> = [
@@ -279,7 +279,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
         const error = await rejectionOf(store.enqueue(spy.executor, [newMessage('ok'), message], NOW));
         outcomes[label] = (error as Error).name;
       }
-      await enqueueInTransaction([{ ...newMessage('str'), payload: 'текст' }]);
+      await enqueueInTransaction([{ ...newMessage('str'), payload: 'text' }]);
 
       expect(outcomes).toEqual({
         undefined: 'TypeError',
@@ -294,7 +294,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rows).toEqual([{ kind: 'string' }]);
     });
 
-    it('NUL в payload и payload больше потолка — отказ до запроса; литерал «\\u0000» в строке — пишется', async () => {
+    it('NUL in the payload and a payload larger than the ceiling are refused before the query; the literal "\\u0000" in a string is written', async () => {
       const small = storeWith({ maxPayloadBytes: 64 });
       const spy = spyExecutor(asTransaction(database.db));
       const errors = [
@@ -305,18 +305,18 @@ describeDb('OutboxStore на настоящем Postgres', () => {
           small.enqueue(spy.executor, [{ ...newMessage('big'), payload: { text: 'x'.repeat(100) } }], NOW),
         ),
       ];
-      const literal = { text: 'путь C:\\u0000' };
+      const literal = { text: 'path C:\\u0000' };
       await enqueueInTransaction([{ ...newMessage('literal'), payload: literal }], undefined, small);
 
-      expect(errors.map((error) => [(error as Error).name, (error as Error).message.slice(0, 24)])).toEqual([
-        ['TypeError', 'outbox: payload содержит'],
-        ['RangeError', 'outbox: payload 111 байт'],
+      expect(errors.map((error) => [(error as Error).name, (error as Error).message.slice(0, 28)])).toEqual([
+        ['TypeError', 'outbox: payload contains NUL'],
+        ['RangeError', 'outbox: payload of 111 bytes'],
       ]);
       expect(spy.texts).toEqual([]);
       expect(rowOf(await read(), 'literal').payload).toEqual(literal);
     });
 
-    it('непарный суррогат в payload — RangeError с именем поля до запроса; пара (эмодзи) — пишется', async () => {
+    it('a lone surrogate in the payload gives a RangeError with the field name before the query; a pair (emoji) is written', async () => {
       const spy = spyExecutor(asTransaction(database.db));
       const errors = [
         await rejectionOf(
@@ -327,7 +327,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
           store.enqueue(spy.executor, [{ ...newMessage('key'), payload: { 'k\ud800': 1 } }], NOW),
         ),
       ];
-      const pair = { t: 'обрезано 😀', literal: 'C:\\ud800' };
+      const pair = { t: 'cut 😀', literal: 'C:\\ud800' };
       await enqueueInTransaction([{ ...newMessage('pair'), payload: pair }]);
 
       expect(
@@ -341,18 +341,18 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rowOf(await read(), 'pair').payload).toEqual(pair);
     });
 
-    it('ключевые поля: не строка, длиннее колонки (в знаках, как varchar) и NUL — отказ ДО запроса; ровно в колонку — пишется', async () => {
+    it('key fields: not a string, longer than the column (in characters, as varchar) and NUL are refused BEFORE the query; exactly the column length is written', async () => {
       const spy = spyExecutor(asTransaction(database.db));
       const cases: Array<[string, Partial<NewOutboxMessage>]> = [
         ['aggregateType 65', { aggregateType: 't'.repeat(65) }],
         ['aggregateId 129', { aggregateId: 'i'.repeat(129) }],
         ['eventType 65', { eventType: 'e'.repeat(65) }],
-        ['aggregateId число', { aggregateId: 42 as unknown as string }],
+        ['aggregateId number', { aggregateId: 42 as unknown as string }],
         ['eventType undefined', { eventType: undefined as unknown as string }],
         ['aggregateType NUL', { aggregateType: 'a\u0000b' }],
-        ['aggregateId суррогат', { aggregateId: 'z\ud800' }],
-        ['aggregateType суррогат', { aggregateType: '\udc00a' }],
-        ['eventType суррогат', { eventType: 'e\ud83d' }],
+        ['aggregateId surrogate', { aggregateId: 'z\ud800' }],
+        ['aggregateType surrogate', { aggregateType: '\udc00a' }],
+        ['eventType surrogate', { eventType: 'e\ud83d' }],
       ];
       const outcomes: Record<string, string> = {};
       for (const [label, patch] of cases) {
@@ -370,12 +370,12 @@ describeDb('OutboxStore на настоящем Postgres', () => {
         'aggregateType 65': 'RangeError: outbox.enqueue: aggregateType',
         'aggregateId 129': 'RangeError: outbox.enqueue: aggregateId',
         'eventType 65': 'RangeError: outbox.enqueue: eventType',
-        'aggregateId число': 'RangeError: outbox.enqueue: aggregateId',
+        'aggregateId number': 'RangeError: outbox.enqueue: aggregateId',
         'eventType undefined': 'RangeError: outbox.enqueue: eventType',
         'aggregateType NUL': 'RangeError: outbox.enqueue: aggregateType',
-        'aggregateId суррогат': 'RangeError: outbox.enqueue: aggregateId',
-        'aggregateType суррогат': 'RangeError: outbox.enqueue: aggregateType',
-        'eventType суррогат': 'RangeError: outbox.enqueue: eventType',
+        'aggregateId surrogate': 'RangeError: outbox.enqueue: aggregateId',
+        'aggregateType surrogate': 'RangeError: outbox.enqueue: aggregateType',
+        'eventType surrogate': 'RangeError: outbox.enqueue: eventType',
       });
       expect(spy.texts).toEqual([]);
       const { rows } = await pool().query(
@@ -386,7 +386,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       ]);
     });
 
-    it('payload сериализуется ОДИН раз на событие', async () => {
+    it('the payload is serialised ONCE per event', async () => {
       const stringify = jest.spyOn(JSON, 'stringify');
 
       await enqueueInTransaction([newMessage('a'), newMessage('b'), newMessage('c')]);
@@ -394,7 +394,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(stringify).toHaveBeenCalledTimes(3);
     });
 
-    it('негодный payload в ПОСЛЕДНЕЙ пачке — отказ до первой инструкции, а не после записанных пачек', async () => {
+    it('an unusable payload in the LAST batch is refused before the first statement, not after the batches written', async () => {
       const small = storeWith({ insertBatchSize: 1 });
       const spy = spyExecutor(asTransaction(database.db));
       const events = [newMessage('a'), newMessage('b'), { ...newMessage('bad'), payload: { n: 1n } }];
@@ -416,7 +416,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       createdAt: at(-OUTBOX_DEFAULTS.deadAfterMs - 1),
     });
 
-    it('снимает только захват СТАРШЕ окна перехвата: свежая доставка с исчерпанными попытками и сроком — не DEAD', async () => {
+    it('retires only a claim OLDER than the reclaim window: a fresh delivery with exhausted attempts and lifetime is not DEAD', async () => {
       await put(
         exhausted('stuck', STUCK_BEFORE),
         exhausted('fresh', at(-RECLAIM_MS + 1)),
@@ -438,8 +438,8 @@ describeDb('OutboxStore на настоящем Postgres', () => {
   });
 
   describe('claimBatch', () => {
-    it('забирает ровно claimable-строки, включая границы, в порядке created_at; остальные не трогает', async () => {
-      // Порядок вставки НЕ совпадает с created_at: без ORDER BY выдача шла бы в порядке вставки.
+    it('takes exactly the claimable rows, including the boundaries, in created_at order; does not touch the rest', async () => {
+      // The insert order does NOT match created_at: without ORDER BY the result would follow insert order.
       await put(
         { label: 'not-due', status: OUTBOX_STATUS.pending, nextAttemptAt: at(1), createdAt: at(-10_000) },
         { label: 'due-boundary', status: OUTBOX_STATUS.pending, nextAttemptAt: NOW, createdAt: at(-5_000) },
@@ -456,7 +456,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
           claimedAt: STUCK_BEFORE,
           claimedBy: 'dead-replica',
           attempts: 4,
-          lastError: 'прошлый отказ',
+          lastError: 'previous failure',
           createdAt: at(-7_000),
         },
         {
@@ -485,18 +485,18 @@ describeDb('OutboxStore на настоящем Postgres', () => {
           status: OUTBOX_STATUS.dispatching,
           claimed_at: NOW,
           claimed_by: token,
-          // Перехват зависшей доставки тратит попытку; захват PENDING — нет.
+          // A reclaim of a stuck delivery spends an attempt; a claim of PENDING does not.
           attempts: Number(prior?.attempts) + (prior?.status === OUTBOX_STATUS.dispatching ? 1 : 0),
         });
       }
-      // Контроль фикстуры: среди захваченных есть и перехват, и PENDING.
+      // Fixture control: the claimed ones include both a reclaim and PENDING.
       expect(claimed.map((label) => rowOf(before, label)?.status)).toEqual(
         expect.arrayContaining([OUTBOX_STATUS.dispatching, OUTBOX_STATUS.pending]),
       );
       for (const label of ['not-due', 'stuck-fresh', 'published', 'dead', 'rejected']) {
         expect(rowOf(after, label)).toEqual(rowOf(before, label));
       }
-      // Ответ — ровно строки базы после захвата, как их читает драйвер pg.
+      // The answer is exactly the database rows after the claim, as the pg driver reads them.
       expect(batch.map((event) => Object.keys(event).sort())).toEqual(claimed.map(() => EVENT_KEYS));
       expect(batch).toEqual(claimed.map((label) => messageOf(rowOf(after, label))));
       for (const event of batch) {
@@ -507,7 +507,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       }
     });
 
-    it('подменённый парсер времени — отказ ДО захвата: события остаются PENDING, попытки не тратятся', async () => {
+    it('a replaced time parser is refused BEFORE the claim: events stay PENDING, attempts are not spent', async () => {
       await put({ label: 'e', status: OUTBOX_STATUS.pending, nextAttemptAt: at(-1), createdAt: at(-1_000) });
       const before = await read();
       const original = types.getTypeParser(types.builtins.TIMESTAMP);
@@ -520,13 +520,13 @@ describeDb('OutboxStore на настоящем Postgres', () => {
         types.setTypeParser(types.builtins.TIMESTAMP, original);
       }
 
-      expect(String((error as Error).message)).toContain('парсер типа');
+      expect(String((error as Error).message)).toContain('parser of type');
       expect(await read()).toEqual(before);
-      // Отказ не запоминается: парсер вернули — то же хранилище захватывает.
+      // The failure is not remembered: the parser was restored, and the same store claims.
       await expect(claiming.claimBatch(10, NOW)).resolves.toHaveLength(1);
     });
 
-    it('limit отбирает САМЫЕ СТАРЫЕ по created_at, а не первые вставленные', async () => {
+    it('limit selects the OLDEST by created_at, not the first inserted', async () => {
       await put(
         { label: 'c3', status: OUTBOX_STATUS.pending, createdAt: at(-1_000) },
         { label: 'c2', status: OUTBOX_STATUS.pending, createdAt: at(-2_000) },
@@ -540,7 +540,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rowOf(await read(), 'c3')).toEqual(rowOf(before, 'c3'));
     });
 
-    it('limit держит и залипшие DISPATCHING: захват не трогает залипшие строки вне выборки', async () => {
+    it('limit also holds for stuck DISPATCHING: the claim does not touch stuck rows outside the selection', async () => {
       const stuck = (label: string, createdAt: Date): Seed => ({
         label,
         status: OUTBOX_STATUS.dispatching,
@@ -559,7 +559,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rowOf(after, 'stuck-3')).toEqual(rowOf(before, 'stuck-3'));
     });
 
-    it('типы на паузе не забираются ни в PENDING, ни в залипшем DISPATCHING; прочие — забираются', async () => {
+    it('paused types are taken neither in PENDING nor in stuck DISPATCHING; the others are taken', async () => {
       await put(
         { label: 'paused-pending', status: OUTBOX_STATUS.pending, createdAt: at(-3_000) },
         {
@@ -580,12 +580,12 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       for (const label of ['paused-pending', 'paused-stuck']) {
         expect(rowOf(after, label)).toEqual(rowOf(before, label));
       }
-      // Пустой список исключений — без условия: забирается всё.
+      // An empty exclusion list means no condition: everything is taken.
       const rest = await store.claimBatch(10, NOW, []);
       expect(rest.map((event) => event.aggregateId)).toEqual(['paused-pending', 'paused-stuck']);
     });
 
-    it('нет кандидатов или limit 0 — пустой ответ, строки не тронуты', async () => {
+    it('no candidates or limit 0 give an empty answer, the rows are untouched', async () => {
       await put(
         { label: 'not-due', status: OUTBOX_STATUS.pending, nextAttemptAt: at(60_000), createdAt: at(-1_000) },
         { label: 'due', status: OUTBOX_STATUS.pending, createdAt: at(-2_000) },
@@ -600,7 +600,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rowOf(await read(), 'not-due')).toEqual(rowOf(before, 'not-due'));
     });
 
-    it('SKIP LOCKED: строку, которую держит другая транзакция, захват пропускает, а не ждёт', async () => {
+    it('SKIP LOCKED: a row held by another transaction is skipped by the claim, not waited for', async () => {
       await put(
         { label: 'held', status: OUTBOX_STATUS.pending, createdAt: at(-2_000) },
         { label: 'free', status: OUTBOX_STATUS.pending, createdAt: at(-1_000) },
@@ -609,26 +609,26 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       try {
         await holder.query(`SELECT 1 FROM ${TABLE} WHERE aggregate_id = 'held' FOR UPDATE`);
         let timer: NodeJS.Timeout | undefined;
-        const waited = new Promise<'ждал блокировку'>((resolve) => {
-          timer = setTimeout(() => resolve('ждал блокировку'), 3_000);
+        const waited = new Promise<'waited for the lock'>((resolve) => {
+          timer = setTimeout(() => resolve('waited for the lock'), 3_000);
         });
 
         const outcome = await Promise.race([store.claimBatch(10, NOW), waited]);
         clearTimeout(timer);
 
-        expect(outcome === 'ждал блокировку' ? outcome : outcome.map((event) => event.aggregateId)).toEqual([
-          'free',
-        ]);
+        expect(
+          outcome === 'waited for the lock' ? outcome : outcome.map((event) => event.aggregateId),
+        ).toEqual(['free']);
       } finally {
         await closeTransaction(holder);
       }
       expect(rowOf(await read(), 'held').status).toBe(OUTBOX_STATUS.pending);
     });
 
-    // Свойство целиком: оба захвата выстроены за блокировкой таблицы и
-    // отпущены одновременно. Без FOR UPDATE оба выбрали бы одни и те же
-    // строки, и второй UPDATE переписал бы токен первого.
-    it('два одновременных claimBatch никогда не возвращают один id', async () => {
+    // The property as a whole: both claims are lined up behind a table lock and
+    // released at the same time. Without FOR UPDATE both would pick the same
+    // rows, and the second UPDATE would overwrite the first one's token.
+    it('two simultaneous claimBatch calls never return the same id', async () => {
       await put(
         ...Array.from({ length: 20 }, (_, i) => ({
           label: `e-${String(i).padStart(2, '0')}`,
@@ -658,14 +658,14 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       }
     });
 
-    it('payload — jsonb-строка: claimBatch отдаёт то же, что читает драйвер pg (разбор один раз)', async () => {
+    it('payload is a jsonb string: claimBatch returns the same as the pg driver reads (parsed once)', async () => {
       await pool().query(
         `INSERT INTO ${TABLE} (aggregate_type, aggregate_id, event_type, payload, status, next_attempt_at, created_at)
          VALUES ('agg', 's-str', $1, to_jsonb($2::text), 'pending', $3, $3)`,
         [DEFAULT_TYPE, JSON.stringify({ label: 's-str' }), at(-1_000)],
       );
       const raw = rowOf(await read(), 's-str').payload;
-      // Фикстура обязана быть строкой — иначе проверка ни о чём.
+      // The fixture must be a string, otherwise the check is about nothing.
       expect(typeof raw).toBe('string');
 
       const batch = await store.claimBatch(10, NOW);
@@ -673,7 +673,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(batch.map((event) => event.payload)).toEqual([raw]);
     });
 
-    it('created_at = -infinity: событие приходит с Date (Invalid), а не с числом', async () => {
+    it('created_at = -infinity: the event comes with a Date (Invalid), not a number', async () => {
       await pool().query(
         `INSERT INTO ${TABLE} (aggregate_type, aggregate_id, event_type, payload, status, next_attempt_at, created_at)
          VALUES ('agg', 'inf', $1, '{}', 'pending', $2, '-infinity')`,
@@ -688,7 +688,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       }).toEqual({ type: 'Date', time: Number.NaN });
     });
 
-    it('строки после прошлого захвата: PUBLISHED, DEAD и PENDING на backoff не забираются; отложенное и брошенное — забираются', async () => {
+    it('rows after a previous claim: PUBLISHED, DEAD and PENDING on backoff are not taken; deferred and abandoned ones are', async () => {
       await put(
         { label: 'published', status: OUTBOX_STATUS.pending, createdAt: at(-5_000) },
         {
@@ -706,17 +706,17 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       const claimed = (label: string): OutboxMessage => {
         const event = first.find((candidate) => candidate.aggregateId === label);
         if (event === undefined) {
-          throw new Error(`claimBatch не вернул ${label}`);
+          throw new Error(`claimBatch did not return ${label}`);
         }
         return event;
       };
       await store.markPublished([claimed('published')], NOW);
       await expect(store.markFailed(claimed('dead'), 'boom', NOW)).resolves.toBe(OUTBOX_FAIL_OUTCOME.dead);
-      // attempts 6 → 7: backoff 320 с — к `later` (окно перехвата + 1 мс) срок не настал.
+      // attempts 6 → 7: backoff 320 s, by `later` (reclaim window + 1 ms) the time has not come.
       await store.markFailed(claimed('backoff'), 'boom', NOW);
-      // Пауза 30 с + jitter — к `later` срок настал.
+      // A pause of 30 s + jitter: by `later` the time has come.
       await store.markDeferred(claimed('deferred'), 'later', NOW);
-      // 'orphaned' остаётся DISPATCHING: реплика умерла между захватом и отметкой.
+      // 'orphaned' stays DISPATCHING: the replica died between the claim and the mark.
       const before = await read();
 
       const second = await store.claimBatch(10, at(RECLAIM_MS + 1));
@@ -729,7 +729,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
     });
   });
 
-  describe('отметки', () => {
+  describe('marks', () => {
     const dispatching = (label: string, extra: Partial<Seed> = {}): Seed => ({
       label,
       status: OUTBOX_STATUS.dispatching,
@@ -739,7 +739,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       ...extra,
     });
 
-    it('markPublished: PUBLISHED, published_at = now, причина обнуляется — только у переданных строк своего захвата', async () => {
+    it('markPublished: PUBLISHED, published_at = now, the reason is cleared, only for the given rows of its own claim', async () => {
       await put(
         dispatching('x', { lastError: 'prev', attempts: 2 }),
         dispatching('y', { lastError: 'prev', createdAt: at(-8_000) }),
@@ -765,7 +765,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rowOf(after, 'z')).toEqual(rowOf(before, 'z'));
     });
 
-    it('markPublished([]) и событие без токена захвата — ни одного запроса', async () => {
+    it('markPublished([]) and an event without a claim token make not a single query', async () => {
       await put({ label: 'p', status: OUTBOX_STATUS.pending, createdAt: at(-1_000) });
       const spy = spyExecutor(database.db);
       const spied = storeWith({}, spy.executor);
@@ -782,7 +782,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(spy.texts).toEqual([]);
     });
 
-    it('markDeferred: PENDING на паузу + jitter без траты попытки; claimed_* не трогает; причина обрезается', async () => {
+    it('markDeferred: PENDING for the pause + jitter without spending an attempt; claimed_* untouched; the reason is truncated', async () => {
       await put(
         dispatching('e', { attempts: 9, maxAttempts: 10 }),
         dispatching('other', { createdAt: at(-8_000) }),
@@ -802,9 +802,9 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rowOf(after, 'other')).toEqual(rowOf(before, 'other'));
     });
 
-    it('jitter по умолчанию — Math.random в момент вызова, а не ссылка, снятая при создании', async () => {
-      // Хранилище без своего random создаётся ДО подмены: ссылка, снятая при
-      // создании, подмены бы не увидела.
+    it('the default jitter is Math.random at call time, not a reference taken at construction', async () => {
+      // The store without its own random is created BEFORE the replacement: a reference taken at
+      // construction would not see the replacement.
       const lazy = new OutboxStore(database.db, { table: TABLE });
       jest.spyOn(Math, 'random').mockReturnValue(0.5);
       await put(dispatching('lazy'));
@@ -817,7 +817,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       );
     });
 
-    it('markFailed: попытка +1 от ПЕРЕДАННОГО события, backoff с jitter; DEAD — только когда исчерпаны и попытки, и срок', async () => {
+    it('markFailed: attempt +1 from the GIVEN event, backoff with jitter; DEAD only when both attempts and lifetime are exhausted', async () => {
       await put(
         dispatching('retry', { attempts: 5 }),
         dispatching('exhaust', { attempts: 9, createdAt: at(-OUTBOX_DEFAULTS.deadAfterMs) }),
@@ -826,7 +826,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       );
       const before = await read();
 
-      // Событие несёт attempts = 2, в базе — 5: счётчик берётся из события.
+      // The event carries attempts = 2, the database has 5: the counter is taken from the event.
       const outcomes = [
         await store.markFailed({ ...messageOf(rowOf(before, 'retry')), attempts: 2 }, 'x'.repeat(1_500), NOW),
         await store.markFailed(messageOf(rowOf(before, 'exhaust')), 'boom', NOW),
@@ -855,7 +855,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
         last_error: 'boom',
         next_attempt_at: at(OUTBOX_DEFAULTS.backoffMaxMs + JITTER),
       });
-      // Попытки исчерпаны, но срока нет: простой получателя короче суток в DEAD не уводит.
+      // Attempts are exhausted, but the lifetime is not: a receiver outage shorter than a day does not send it to DEAD.
       expect(rowOf(after, 'exhaust-young')).toEqual({
         ...rowOf(before, 'exhaust-young'),
         status: OUTBOX_STATUS.pending,
@@ -866,7 +866,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rowOf(after, 'old-not-exhausted').status).toBe(OUTBOX_STATUS.pending);
     });
 
-    it('markFailed с deadAfterMs = 0: DEAD по одним попыткам', async () => {
+    it('markFailed with deadAfterMs = 0: DEAD by attempts alone', async () => {
       const byAttempts = storeWith({ deadAfterMs: 0, maxAttempts: 3 });
       await put(dispatching('young', { attempts: 2, maxAttempts: 3, createdAt: at(-1) }));
 
@@ -880,12 +880,12 @@ describeDb('OutboxStore на настоящем Postgres', () => {
   });
 
   /**
-   * Свой захват — два условия: статус DISPATCHING и токен захвата. Каждое
-   * проверяется ОТДЕЛЬНО: в фикстуре, где строка перехвачена и уже
-   * опубликована, расходятся оба, и снятие любого одного проверка не видит —
-   * второе маскирует его.
+   * Our own claim is two conditions: status DISPATCHING and the claim token. Each
+   * is checked SEPARATELY: in a fixture where the row is reclaimed and already
+   * published, both differ, and the check does not see removing any single one:
+   * the other masks it.
    */
-  describe('отметки пачкой', () => {
+  describe('batch marks', () => {
     const claimed = (label: string, extra: Partial<Seed> = {}): Seed => ({
       label,
       status: OUTBOX_STATUS.dispatching,
@@ -895,7 +895,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       ...extra,
     });
 
-    it('markFailedMany: одна инструкция на пачку; исход у каждого — повтор, DEAD или опоздание (чужой токен)', async () => {
+    it('markFailedMany: one statement per batch; each outcome is a retry, DEAD or late (a foreign token)', async () => {
       await put(
         claimed('retry', { attempts: 1 }),
         claimed('dead', { attempts: 9, createdAt: at(-OUTBOX_DEFAULTS.deadAfterMs - 1) }),
@@ -906,7 +906,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       const marking = storeWith({}, spy.executor);
       const items = ['retry', 'dead', 'foreign'].map((label) => ({
         message: { ...messageOf(rowOf(rows, label)), claimedBy: 'our-token' },
-        reason: `отказ ${label}`,
+        reason: `failure ${label}`,
       }));
 
       const outcomes = await marking.markFailedMany(items, NOW);
@@ -921,22 +921,22 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(rowOf(after, 'retry')).toMatchObject({
         status: OUTBOX_STATUS.pending,
         attempts: 2,
-        last_error: 'отказ retry',
+        last_error: 'failure retry',
         next_attempt_at: at(2 * OUTBOX_DEFAULTS.backoffBaseMs + JITTER),
       });
       expect(rowOf(after, 'dead')).toMatchObject({ status: OUTBOX_STATUS.dead, attempts: 10 });
       expect(rowOf(after, 'foreign')).toEqual(rowOf(rows, 'foreign'));
     });
 
-    it('markDeferredMany: одна инструкция; у каждого свой срок; попытки не тратятся', async () => {
+    it('markDeferredMany: one statement; each has its own time; attempts are not spent', async () => {
       await put(claimed('a', { attempts: 3 }), claimed('b'));
       const rows = await read();
       const spy = spyExecutor(database.db);
 
       const done = await storeWith({}, spy.executor).markDeferredMany(
         [
-          { message: messageOf(rowOf(rows, 'a')), reason: 'занят' },
-          { message: messageOf(rowOf(rows, 'b')), reason: 'стоп', delayMs: 0 },
+          { message: messageOf(rowOf(rows, 'a')), reason: 'busy' },
+          { message: messageOf(rowOf(rows, 'b')), reason: 'stop', delayMs: 0 },
         ],
         NOW,
       );
@@ -953,10 +953,10 @@ describeDb('OutboxStore на настоящем Postgres', () => {
     });
   });
 
-  describe('отметки опоздавшего прохода', () => {
+  describe('marks of a late pass', () => {
     const rejecting = () => storeWith({ rejected: true });
 
-    it('рубеж «токен»: строка DISPATCHING под ЧУЖИМ токеном — ни одна отметка её не трогает, хотя статус совпадает', async () => {
+    it('the "token" line: a DISPATCHING row under a FOREIGN token is touched by no mark, although the status matches', async () => {
       await put(
         { label: 'p', status: OUTBOX_STATUS.pending, createdAt: at(-4_000) },
         { label: 'f', status: OUTBOX_STATUS.pending, createdAt: at(-3_000) },
@@ -969,15 +969,15 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(fromB.map((event) => event.aggregateId)).toEqual(['p', 'f', 'd', 'r']);
       const [p, f, d, r] = fromA;
       if (!p || !f || !d || !r) {
-        throw new Error('claimBatch вернул меньше четырёх событий');
+        throw new Error('claimBatch returned fewer than four events');
       }
       const inFlight = await read();
 
       const outcomes = {
         published: await store.markPublished([p], later),
-        failed: await store.markFailed(f, 'опоздавший отказ A', later),
-        deferred: await store.markDeferred(d, 'опоздавший backpressure A', later),
-        rejected: await rejecting().markRejected([{ message: r, reason: 'опоздавший отказ A' }], later),
+        failed: await store.markFailed(f, 'late failure A', later),
+        deferred: await store.markDeferred(d, 'late backpressure A', later),
+        rejected: await rejecting().markRejected([{ message: r, reason: 'late failure A' }], later),
       };
 
       expect(outcomes).toEqual({
@@ -993,7 +993,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       }
     });
 
-    it('рубеж «статус»: строка с НАШИМ токеном, уже вышедшая из DISPATCHING, — повторная отметка её не трогает', async () => {
+    it('the "status" line: a row with OUR token that already left DISPATCHING is not touched by a repeated mark', async () => {
       await put(
         { label: 'p', status: OUTBOX_STATUS.pending, createdAt: at(-4_000) },
         { label: 'f', status: OUTBOX_STATUS.pending, createdAt: at(-3_000) },
@@ -1003,20 +1003,20 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       const batch = await store.claimBatch(10, NOW);
       expect(await store.markPublished(batch, NOW)).toBe(4);
       const published = await read();
-      // Токен в строке тот же, что у события: различается только статус.
+      // The token in the row is the same as in the event: only the status differs.
       for (const event of batch) {
         expect(rowOf(published, event.aggregateId).claimed_by).toBe(event.claimedBy);
       }
       const [p, f, d, r] = batch;
       if (!p || !f || !d || !r) {
-        throw new Error('claimBatch вернул меньше четырёх событий');
+        throw new Error('claimBatch returned fewer than four events');
       }
 
       const outcomes = {
         published: await store.markPublished([p], at(1_000)),
-        failed: await store.markFailed(f, 'поздний отказ', at(1_000)),
-        deferred: await store.markDeferred(d, 'поздний backpressure', at(1_000)),
-        rejected: await rejecting().markRejected([{ message: r, reason: 'поздний отказ' }], at(1_000)),
+        failed: await store.markFailed(f, 'late failure', at(1_000)),
+        deferred: await store.markDeferred(d, 'late backpressure', at(1_000)),
+        rejected: await rejecting().markRejected([{ message: r, reason: 'late failure' }], at(1_000)),
       };
 
       expect(outcomes).toEqual({
@@ -1029,12 +1029,12 @@ describeDb('OutboxStore на настоящем Postgres', () => {
     });
   });
 
-  describe('markRejected (опция rejected)', () => {
-    it('без опции — отказ настройки, строки не тронуты', async () => {
+  describe('markRejected (the rejected option)', () => {
+    it('without the option, a setting refusal, the rows are untouched', async () => {
       await put({ label: 'e', status: OUTBOX_STATUS.pending, createdAt: at(-1_000) });
       const [event] = await store.claimBatch(10, NOW);
       if (!event) {
-        throw new Error('нет события');
+        throw new Error('no event');
       }
       const before = await read();
 
@@ -1045,7 +1045,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(await read()).toEqual(before);
     });
 
-    it('REJECTED сразу, попытка +1, своя причина каждому (обрезанная), published_at = now; повтор id — первая причина и одна попытка', async () => {
+    it('REJECTED at once, attempt +1, each its own reason (truncated), published_at = now; a repeated id gets the first reason and one attempt', async () => {
       const rejecting = storeWith({ rejected: true });
       await put(
         { label: 'a', status: OUTBOX_STATUS.pending, attempts: 2, createdAt: at(-3_000) },
@@ -1055,15 +1055,15 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       const batch = await rejecting.claimBatch(10, NOW);
       const [a, b] = batch;
       if (!a || !b) {
-        throw new Error('нет событий');
+        throw new Error('no events');
       }
       const before = await read();
 
       const marked = await rejecting.markRejected(
         [
-          { message: a, reason: 'причина a' },
+          { message: a, reason: 'reason a' },
           { message: b, reason: 'z'.repeat(1_500) },
-          { message: a, reason: 'вторая причина a' },
+          { message: a, reason: 'second reason a' },
         ],
         NOW,
       );
@@ -1074,7 +1074,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
         ...rowOf(before, 'a'),
         status: OUTBOX_STATUS.rejected,
         attempts: 3,
-        last_error: 'причина a',
+        last_error: 'reason a',
         published_at: NOW,
       });
       expect(rowOf(after, 'b')).toEqual({
@@ -1089,7 +1089,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
   });
 
   describe('missingIndexes', () => {
-    it('таблица из outboxTableSql — все индексы на месте; снятый индекс порядка захвата назван', async () => {
+    it('a table from outboxTableSql has all indexes in place; a dropped claim order index is named', async () => {
       await expect(store.missingIndexes()).resolves.toEqual([]);
       await pool().query(`DROP INDEX ${TABLE}_claim_order_idx`);
       try {
@@ -1109,10 +1109,10 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       );
     };
 
-    it('INVALID-индекс (сборка CONCURRENTLY прервана) — не «на месте», а invalid с подсказкой', async () => {
+    it('an INVALID index (an interrupted CONCURRENTLY build) is not "in place" but invalid with a hint', async () => {
       await pool().query(`DROP INDEX ${CLAIM_ORDER}`);
-      // Держатель снимка: CONCURRENTLY ждёт его во второй фазе и падает по lock_timeout,
-      // оставляя индекс в каталоге с indisvalid = false — ровно как на живой базе.
+      // A snapshot holder: CONCURRENTLY waits for it in the second phase and fails on lock_timeout,
+      // leaving the index in the catalog with indisvalid = false, exactly as on a live database.
       const holder = await openTransaction(database.url);
       const builder = await pool().connect();
       try {
@@ -1131,7 +1131,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
         const { rows } = await pool().query<{ valid: boolean }>(
           `SELECT indisvalid AS valid FROM pg_index WHERE indexrelid = '${CLAIM_ORDER}'::regclass`,
         );
-        // Фикстура не выродилась: индекс есть, и он INVALID.
+        // The fixture did not degenerate: the index exists, and it is INVALID.
         expect({ failure, rows }).toEqual({ failure: '55P03', rows: [{ valid: false }] });
 
         const problems = await store.checkIndexes();
@@ -1151,15 +1151,15 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       }
     });
 
-    it('индекс с тем же именем и другим определением — definition: колонки, предикат', async () => {
+    it('an index with the same name and another definition is definition: columns, predicate', async () => {
       const variants = [
         `CREATE INDEX ${CLAIM_ORDER} ON ${TABLE} (created_at)`,
         `CREATE INDEX ${CLAIM_ORDER} ON ${TABLE} (created_at, id)`,
         `CREATE INDEX ${CLAIM_ORDER} ON ${TABLE} (created_at, id) WHERE status IN ('pending')`,
         `CREATE INDEX ${CLAIM_ORDER} ON ${TABLE} (id, created_at) WHERE status IN ('pending', 'dispatching')`,
-        // Те же литералы, обратный смысл: сравнение множества литералов его не видело.
+        // The same literals, the opposite meaning: comparing the set of literals did not see it.
         `CREATE INDEX ${CLAIM_ORDER} ON ${TABLE} (created_at, id) WHERE status NOT IN ('pending', 'dispatching')`,
-        // Условие на другую колонку сужает индекс: захват им не воспользуется.
+        // A condition on another column narrows the index: the claim will not use it.
         `CREATE INDEX ${CLAIM_ORDER} ON ${TABLE} (created_at, id) WHERE status IN ('pending', 'dispatching') AND attempts > 0`,
         `CREATE INDEX ${CLAIM_ORDER} ON ${TABLE} (created_at, id) WHERE status IN ('pending', 'dispatching') OR attempts > 0`,
       ];
@@ -1178,7 +1178,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       await expect(store.checkIndexes()).resolves.toEqual([]);
     });
 
-    it('предикат той же СМЫСЛОВОЙ формы — принят: OR равенств, явное приведение, лишний повтор литерала', async () => {
+    it('a predicate of the same MEANING is accepted: an OR of equalities, an explicit cast, a repeated literal', async () => {
       const variants = [
         `CREATE INDEX ${CLAIM_ORDER} ON ${TABLE} (created_at, id) WHERE status = 'pending' OR status = 'dispatching'`,
         `CREATE INDEX ${CLAIM_ORDER} ON ${TABLE} (created_at, id) WHERE status::text IN ('dispatching', 'pending')`,
@@ -1198,7 +1198,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(seen).toEqual(variants.map(() => []));
     });
 
-    it('индексы опций хранилища ожидаются всегда: порядок агрегата и справедливость без своих индексов — missing', async () => {
+    it('indexes of store options are always expected: aggregate order and fairness without their indexes are missing', async () => {
       const ordered = storeWith({ ordering: 'aggregate', fairness: 'aggregate-type' });
 
       const problems = await ordered.checkIndexes();
@@ -1209,8 +1209,8 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       ]);
     });
 
-    it('без схемы таблица ищется как её найдёт запрос — по search_path, а не current_schema()', async () => {
-      // current_schema() — первая СУЩЕСТВУЮЩАЯ схема пути (пустая), а таблица — во второй.
+    it('without a schema the table is looked up the way the query finds it, by search_path, not current_schema()', async () => {
+      // current_schema() is the first EXISTING schema of the path (an empty one), while the table is in the second.
       await pool().query('CREATE SCHEMA IF NOT EXISTS empty_first');
       const scoped = new Pool({
         connectionString: database.url,
@@ -1227,18 +1227,18 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       }
     });
 
-    it("НАСТОЯЩАЯ инструкция захвата пригодна для индекса порядка: без сортировки всего backlog'а", async () => {
-      // Текст запроса берётся у самого хранилища: копия в тесте осталась бы зелёной,
-      // если порядок захвата разойдётся с индексом.
+    it('the REAL claim statement is fit for the order index: without sorting the whole backlog', async () => {
+      // The query text is taken from the store itself: a copy in the test would stay green
+      // if the claim order drifted from the index.
       const spy = spyExecutor(database.db);
       await storeWith({}, spy.executor).claimBatch(200, NOW);
-      // Первый захват хранилища сначала проверяет парсер времени — это отдельный запрос.
+      // The store's first claim checks the time parser first: that is a separate query.
       const claims = spy.texts.flatMap((text, i) => (text.includes('candidates') ? [i] : []));
       expect(claims).toHaveLength(1);
       const claim = claims[0] as number;
       const client = await pool().connect();
       try {
-        // Всё на ОДНОМ соединении: SET через пул ушёл бы на другое.
+        // Everything on ONE connection: a SET through the pool would go to another one.
         await client.query('BEGIN');
         await client.query('SET LOCAL enable_seqscan = off');
         await client.query('SET LOCAL enable_bitmapscan = off');
@@ -1248,8 +1248,8 @@ describeDb('OutboxStore на настоящем Postgres', () => {
           spy.params[claim],
         );
         const text = plan.rows.map((row) => row['QUERY PLAN']).join('\n');
-        // На пустой таблице планировщик вправе выбрать что угодно: запреты оставляют
-        // ему только индексный порядок, и он обязан быть выразим.
+        // On an empty table the planner may choose anything: the prohibitions leave
+        // it only the index order, and it must be expressible.
         expect(text).toContain(`${TABLE}_claim_order_idx`);
         expect(text).not.toMatch(/\bSort\b/);
       } finally {
@@ -1260,7 +1260,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
   });
 
   describe('backlogStats', () => {
-    it('считает PENDING/DEAD числами; «ждёт с» — у старейшего PENDING, старые строки других статусов не учитываются', async () => {
+    it('counts PENDING/DEAD as numbers; "waiting since" is from the oldest PENDING, old rows of other statuses are not counted', async () => {
       await put(
         {
           label: 'dispatching-oldest',
@@ -1293,7 +1293,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       });
     });
 
-    it('пустой backlog: нули и null', async () => {
+    it('an empty backlog: zeros and null', async () => {
       await put({ label: 'dead', status: OUTBOX_STATUS.dead, createdAt: at(-1_000) });
       await expect(store.backlogStats()).resolves.toEqual({
         pending: 0,
@@ -1314,7 +1314,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       });
     });
 
-    it('«ждёт с»: ни разу не отправленное — с next_attempt_at (окно ждёт намеренно); отложенное и неудавшееся — с created_at', async () => {
+    it('"waiting since": a never sent one counts from next_attempt_at (the window waits on purpose); deferred and failed ones from created_at', async () => {
       const separately = async (row: Seed): Promise<Date | null> => {
         await pool().query(`TRUNCATE ${TABLE}`);
         await put(row);
@@ -1347,7 +1347,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(waiting).toEqual({ window: at(60_000), deferred: at(-5_000), failed: at(-5_000) });
     });
 
-    it('группы типов: свой «ждёт с» у каждой; группа без PENDING — null; пустая группа — отказ', async () => {
+    it('type groups: each has its own "waiting since"; a group without PENDING is null; an empty group is refused', async () => {
       await put(
         { label: 'a-old', status: OUTBOX_STATUS.pending, eventType: 'a', createdAt: at(-9_000) },
         { label: 'a-dead', status: OUTBOX_STATUS.dead, eventType: 'b', createdAt: at(-20_000) },
@@ -1368,7 +1368,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       await expect(store.backlogStats({ empty: [] })).rejects.toBeInstanceOf(OutboxConfigError);
     });
 
-    it('created_at = -infinity у отправлявшегося: Date (Invalid), а не число', async () => {
+    it('created_at = -infinity on an already sent one: a Date (Invalid), not a number', async () => {
       await pool().query(
         `INSERT INTO ${TABLE} (aggregate_type, aggregate_id, event_type, payload, status, attempts, next_attempt_at, created_at)
          VALUES ('agg', 'inf', $1, '{}', 'pending', 1, $2, '-infinity')`,
@@ -1383,7 +1383,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       }).toEqual({ type: 'Date', time: Number.NaN });
     });
 
-    it('created_at = -infinity и попытки исчерпаны — DEAD: возраст не определить, решают попытки', async () => {
+    it('created_at = -infinity and attempts exhausted gives DEAD: the age cannot be determined, attempts decide', async () => {
       await pool().query(
         `INSERT INTO ${TABLE} (aggregate_type, aggregate_id, event_type, payload, status, attempts, max_attempts, next_attempt_at, created_at)
          VALUES ('agg', 'inf-dead', $1, '{}', 'pending', 2, 3, $2, '-infinity')`,
@@ -1391,18 +1391,18 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       );
       const [claimed] = await store.claimBatch(10, NOW);
       expect(claimed?.createdAt.getTime()).toBeNaN();
-      await expect(store.markFailed(claimed as OutboxMessage, 'отказ', NOW)).resolves.toBe(
+      await expect(store.markFailed(claimed as OutboxMessage, 'failure', NOW)).resolves.toBe(
         OUTBOX_FAIL_OUTCOME.dead,
       );
     });
 
     /**
-     * Зовут его раз в опрос на каждой реплике: без WHERE по статусу запрос
-     * читал бы весь хвост доставленных за ретеншн. Число строк, выданных
-     * сканом, — из плана выполнения того же запроса с теми же параметрами.
+     * It is called once per poll on every replica: without the WHERE on status the query
+     * would read the whole tail of those delivered during retention. The number of rows returned
+     * by the scan comes from the execution plan of the same query with the same parameters.
      */
-    it('не читает хвост доставленных: строк из скана столько же при 0 и при 300 PUBLISHED', async () => {
-      // Сумма по ВСЕМ запросам сбора (статусы захвата и DEAD — отдельно).
+    it('does not read the tail of delivered ones: the scan returns as many rows with 0 and with 300 PUBLISHED', async () => {
+      // The sum over ALL collection queries (claim statuses and DEAD separately).
       const scanned = async (): Promise<number> => {
         const captured: SQL[] = [];
         const capturing: OutboxExecutor = {
@@ -1441,7 +1441,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
   describe('prune', () => {
     const CUTOFF = at(-1_000);
 
-    it('удаляет батчами PUBLISHED и REJECTED строго раньше cutoff; DEAD и прочие остаются', async () => {
+    it('deletes PUBLISHED and REJECTED strictly before cutoff in batches; DEAD and others stay', async () => {
       const done = (
         label: string,
         publishedAt: Date,
@@ -1472,7 +1472,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect([...(await read()).keys()].sort()).toEqual(['dead-old', 'p-boundary', 'p-fresh', 'pending']);
     });
 
-    it('без limit удаляет за раз ровно pruneBatchSize строк', async () => {
+    it('without limit deletes exactly pruneBatchSize rows at a time', async () => {
       const small = storeWith({ pruneBatchSize: 3 });
       await pool().query(
         `INSERT INTO ${TABLE} (aggregate_type, aggregate_id, event_type, payload, status, next_attempt_at, published_at, created_at)
@@ -1486,8 +1486,8 @@ describeDb('OutboxStore на настоящем Postgres', () => {
     });
   });
 
-  describe('отказы и пределы', () => {
-    it('исполнитель без числа строк (rowCount null): методы с итогом «сколько» отказывают, а не отвечают 0', async () => {
+  describe('failures and limits', () => {
+    it('an executor without a row count (rowCount null): methods with a "how many" result refuse instead of answering 0', async () => {
       await put(
         {
           label: 'd',
@@ -1519,7 +1519,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
         ['requeueDead', () => blind.requeueDead({ all: true }, NOW, 10)],
         ['deleteDead', () => blind.deleteDead({ all: true }, 10)],
         [
-          'enqueue с id',
+          'enqueue with id',
           () =>
             database.db.transaction((tx) =>
               blind.enqueue(blindOf(tx as unknown as OutboxTransaction), [
@@ -1532,19 +1532,19 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       const outcomes: Record<string, string> = {};
       for (const [method, call] of calls) {
         const error = await call().then(
-          (value) => `ответил ${JSON.stringify(value)}`,
+          (value) => `answered ${JSON.stringify(value)}`,
           (failure: unknown) => failure,
         );
         outcomes[method] =
           error instanceof OutboxDatabaseError && error.message.includes('rowCount')
-            ? 'отказ rowCount'
+            ? 'rowCount refusal'
             : String(error);
       }
 
-      expect(outcomes).toEqual(Object.fromEntries(calls.map(([method]) => [method, 'отказ rowCount'])));
+      expect(outcomes).toEqual(Object.fromEntries(calls.map(([method]) => [method, 'rowCount refusal'])));
     });
 
-    it('отказ базы: каждый метод бросает OutboxDatabaseError с причиной Postgres, операцией и SQLSTATE', async () => {
+    it('a database failure: each method throws OutboxDatabaseError with the Postgres reason, the operation and SQLSTATE', async () => {
       await put({
         label: 'e',
         status: OUTBOX_STATUS.dispatching,
@@ -1570,7 +1570,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       try {
         for (const [method, call] of calls) {
           const error = await call().then(
-            () => 'не бросил',
+            () => 'did not throw',
             (failure: unknown) => failure,
           );
           outcomes[method] =
@@ -1593,11 +1593,11 @@ describeDb('OutboxStore на настоящем Postgres', () => {
     });
 
     /**
-     * Предел, который не смогли определить, обязан быть отказом: drizzle при
-     * отрицательном или NaN LIMIT не пишет вовсе, и «без предела» захватило бы
-     * или удалило всю таблицу.
+     * A limit that could not be determined must be a refusal: drizzle does not write
+     * a negative or NaN LIMIT at all, and "no limit" would claim
+     * or delete the whole table.
      */
-    it('limit: NaN, отрицательный, дробный, строка, null, Infinity — отказ без изменений', async () => {
+    it('limit: NaN, negative, fractional, a string, null, Infinity are refused without changes', async () => {
       const labels = ['d1', 'd2', 'p1', 'p2'];
       const reseed = async (): Promise<Map<string, Row>> => {
         await pool().query(`TRUNCATE ${TABLE}`);
@@ -1627,41 +1627,41 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       for (const [label, limit] of cases) {
         let before = await reseed();
         const claimed = await store.claimBatch(limit as number, NOW).then(
-          (batch) => `забрал ${batch.length}`,
+          (batch) => `took ${batch.length}`,
           (error: unknown) => (error as Error).name,
         );
-        outcomes[`claimBatch(${label})`] = `${claimed}, изменено ${await changedSince(before)}`;
+        outcomes[`claimBatch(${label})`] = `${claimed}, changed ${await changedSince(before)}`;
         before = await reseed();
         const pruned = await store.prune(NOW, limit as number).then(
-          (deleted) => `удалил ${deleted}`,
+          (deleted) => `deleted ${deleted}`,
           (error: unknown) => (error as Error).name,
         );
-        outcomes[`prune(${label})`] = `${pruned}, изменено ${await changedSince(before)}`;
+        outcomes[`prune(${label})`] = `${pruned}, changed ${await changedSince(before)}`;
       }
 
       expect(outcomes).toEqual({
-        'claimBatch(NaN)': 'RangeError, изменено 0',
-        'prune(NaN)': 'RangeError, изменено 0',
-        'claimBatch(-1)': 'RangeError, изменено 0',
-        'prune(-1)': 'RangeError, изменено 0',
-        'claimBatch(1.5)': 'RangeError, изменено 0',
-        'prune(1.5)': 'RangeError, изменено 0',
-        "claimBatch('2')": 'RangeError, изменено 0',
-        "prune('2')": 'RangeError, изменено 0',
-        'claimBatch(Infinity)': 'RangeError, изменено 0',
-        'prune(Infinity)': 'RangeError, изменено 0',
-        'claimBatch(null)': 'RangeError, изменено 0',
-        'prune(null)': 'RangeError, изменено 0',
-        'claimBatch(1)': 'забрал 1, изменено 1',
-        'prune(1)': 'удалил 1, изменено 1',
+        'claimBatch(NaN)': 'RangeError, changed 0',
+        'prune(NaN)': 'RangeError, changed 0',
+        'claimBatch(-1)': 'RangeError, changed 0',
+        'prune(-1)': 'RangeError, changed 0',
+        'claimBatch(1.5)': 'RangeError, changed 0',
+        'prune(1.5)': 'RangeError, changed 0',
+        "claimBatch('2')": 'RangeError, changed 0',
+        "prune('2')": 'RangeError, changed 0',
+        'claimBatch(Infinity)': 'RangeError, changed 0',
+        'prune(Infinity)': 'RangeError, changed 0',
+        'claimBatch(null)': 'RangeError, changed 0',
+        'prune(null)': 'RangeError, changed 0',
+        'claimBatch(1)': 'took 1, changed 1',
+        'prune(1)': 'deleted 1, changed 1',
       });
     });
 
     /**
-     * Прод зовёт без `now`/`limit`. Мутация «все умолчания now = new Date(0),
-     * limit = 1» иначе осталась бы зелёной. Умолчания — окном [до, после].
+     * Production calls it without `now`/`limit`. The mutation "all defaults now = new Date(0),
+     * limit = 1" would otherwise stay green. The defaults are checked with a [before, after] window.
      */
-    it('аргументы по умолчанию: limit = batchSize, now = текущее время', async () => {
+    it('default arguments: limit = batchSize, now = the current time', async () => {
       const total = OUTBOX_DEFAULTS.batchSize + 1;
       const within = (value: Date | null, lo: number, hi: number): boolean =>
         value instanceof Date && value.getTime() >= lo && value.getTime() <= hi;
@@ -1680,7 +1680,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(batch.every((event) => within(event.claimedAt, t0, t1))).toBe(true);
       const [published, deferred, failed] = batch;
       if (!published || !deferred || !failed) {
-        throw new Error('claimBatch() вернул меньше трёх событий');
+        throw new Error('claimBatch() returned fewer than three events');
       }
       const t2 = Date.now();
       await store.markPublished([published]);
@@ -1701,7 +1701,7 @@ describeDb('OutboxStore на настоящем Postgres', () => {
       expect(within(enq.next_attempt_at, t4, t5) && within(enq.created_at, t4, t5)).toBe(true);
     });
 
-    it('таблица в своей схеме: опция schema адресует её, а не search_path', async () => {
+    it('a table in its own schema: the schema option addresses it, not search_path', async () => {
       await pool().query('CREATE SCHEMA IF NOT EXISTS other_schema');
       await pool().query(`CREATE TABLE other_schema.${TABLE} (LIKE public.${TABLE} INCLUDING ALL)`);
       const scoped = storeWith({ schema: 'other_schema' });

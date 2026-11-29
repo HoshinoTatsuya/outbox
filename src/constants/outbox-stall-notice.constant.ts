@@ -1,24 +1,24 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Вид уведомления о застрявшей доставке (`OutboxStallWatch`). */
+/** Kind of a stalled delivery notice (`OutboxStallWatch`). */
 export const OUTBOX_STALL_NOTICE = {
-  /** Старейшее событие группы ждёт дольше порога (повтор — не чаще `repeatMs`). */
+  /** The oldest event of a group waits longer than the threshold (repeated at most every `repeatMs`). */
   stalled: 'stalled',
-  /** Доставка группы возобновилась после `stalled`. */
+  /** Delivery of the group resumed after `stalled`. */
   recovered: 'recovered',
-  /** Число DEAD выросло с прошлого уведомления. */
+  /** The DEAD count grew since the previous notice. */
   deadLetters: 'dead-letters',
   /**
-   * Горизонт очистки базы держится дольше порога (`horizon`): длинная
-   * транзакция любого клиента — мёртвые версии в голове индекса захвата не
-   * убираются, каждый захват дорожает.
+   * The database cleanup horizon is held longer than the threshold (`horizon`): a long
+   * transaction of any client; dead versions in the head of the claim index are not
+   * removed, every claim gets more expensive.
    */
   horizonHeld: 'horizon-held',
-  /** Горизонт снова двигается после `horizon-held`. */
+  /** The horizon moves again after `horizon-held`. */
   horizonReleased: 'horizon-released',
-  /** Проход головы индекса захвата дороже порога буферов. */
+  /** A pass over the claim index head costs more than the buffer threshold. */
   claimHeadBloated: 'claim-head-bloated',
-  /** Голова индекса снова дешёвая после `claim-head-bloated`. */
+  /** The index head is cheap again after `claim-head-bloated`. */
   claimHeadRecovered: 'claim-head-recovered',
 } as const;
 

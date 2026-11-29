@@ -10,8 +10,8 @@ import { inboxNames } from './inbox-index-name';
 import type { InboxTableOptions } from './inbox-table-options.type';
 
 /**
- * Таблица inbox для схемы drizzle получателя — та же, что `inboxTableSql`.
- * Строка — «сообщение `message_id` обработано получателем `consumer`».
+ * The inbox table for the receiver's drizzle schema: the same as `inboxTableSql`.
+ * A row means "message `message_id` was processed by consumer `consumer`".
  */
 export const defineInboxTable = (options: InboxTableOptions) => {
   const names = inboxNames(options.name);

@@ -1,10 +1,10 @@
-/** Ответ `fetch` — то, что порту нужно от него. */
+/** A `fetch` answer: what the port needs from it. */
 export interface OutboxWebhookResponse {
   readonly status: number;
   readonly headers: { get(name: string): string | null };
   /**
-   * Тело потоком (у `fetch` — `ReadableStream`): есть — читается до потолка
-   * и обрывается, нет — `text()` целиком.
+   * The body as a stream (for `fetch`, a `ReadableStream`): if present, it is read up to the ceiling
+   * and cut off; if not, `text()` as a whole.
    */
   readonly body?: ReadableStream<Uint8Array> | null;
   text(): Promise<string>;

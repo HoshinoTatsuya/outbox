@@ -1,21 +1,21 @@
 import { outboxIllFormed } from './outbox-ill-formed';
 
 /**
- * Заголовки события → JSON для колонки `headers` или `null`. Явные (из
- * события) проверяются строго — неверный `traceparent`, не-строка, потолок —
- * отказ до записи. Заголовки от зависимости хранилища (`deps.headers`,
- * обычно — внедрение контекста трассировки) — мягко: негодное отбрасывается,
- * а не роняет транзакцию вызывающего, — наблюдение не вправе ломать действие.
- * NUL и непарный суррогат в имени или значении jsonb не примет (отказ изнутри
- * INSERT): явный — `RangeError` с именем заголовка, из контекста — отброшен.
+ * Event headers → JSON for the `headers` column, or `null`. Explicit ones (from the
+ * event) are checked strictly: a wrong `traceparent`, a non-string, the ceiling are
+ * refused before the write. Headers from the store dependency (`deps.headers`,
+ * usually trace context injection) are checked softly: an unusable one is dropped
+ * instead of failing the caller's transaction, since observation has no right to break the action.
+ * jsonb does not accept NUL and a lone surrogate in a name or value (a failure from inside
+ * the INSERT): an explicit one gives a `RangeError` with the header name, one from the context is dropped.
  */
 export const outboxHeadersJson = (
   explicit: Readonly<Record<string, string>> | undefined,
   ambient: Readonly<Record<string, unknown>> | undefined,
 ): string | null => {
-  // W3C Trace Context: версия (ff запрещена), trace-id, parent-id, флаги; нулевые id недопустимы.
+  // W3C Trace Context: version (ff is forbidden), trace-id, parent-id, flags; zero ids are not allowed.
   const TRACEPARENT = /^(?!ff)[0-9a-f]{2}-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$/;
-  // Потолок заголовков в байтах JSON: это метаданные, а не второй payload.
+  // Headers ceiling in JSON bytes: this is metadata, not a second payload.
   const MAX_HEADERS_BYTES = 8_192;
   const merged: Record<string, string> = {};
   for (const [key, value] of Object.entries(ambient ?? {})) {
@@ -31,16 +31,16 @@ export const outboxHeadersJson = (
   }
   for (const [key, value] of Object.entries(explicit ?? {})) {
     if (typeof value !== 'string' || key.length === 0) {
-      throw new TypeError(`outbox: заголовок «${key}» — ожидалась строка с непустым именем`);
+      throw new TypeError(`outbox: header "${key}" — expected a string with a non-empty name`);
     }
     if (outboxIllFormed(key) || outboxIllFormed(value)) {
       throw new RangeError(
-        `outbox: заголовок ${JSON.stringify(key)} — NUL или непарный суррогат UTF-16 в имени или значении: ` +
-          'jsonb их не принимает',
+        `outbox: header ${JSON.stringify(key)} — NUL or a lone UTF-16 surrogate in the name or value: ` +
+          'jsonb does not accept them',
       );
     }
     if (key === 'traceparent' && !TRACEPARENT.test(value)) {
-      throw new RangeError(`outbox: traceparent «${value}» не в формате W3C Trace Context`);
+      throw new RangeError(`outbox: traceparent "${value}" is not in the W3C Trace Context format`);
     }
     merged[key] = value;
   }
@@ -52,7 +52,7 @@ export const outboxHeadersJson = (
     if (explicit === undefined) {
       return null;
     }
-    throw new RangeError(`outbox: заголовки события больше ${MAX_HEADERS_BYTES} байт`);
+    throw new RangeError(`outbox: event headers are larger than ${MAX_HEADERS_BYTES} bytes`);
   }
   return text;
 };

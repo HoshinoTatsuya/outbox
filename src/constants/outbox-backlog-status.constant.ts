@@ -1,17 +1,17 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Статус недоставленного события — метка `status` gauge backlog'а. */
+/** Status of an undelivered event: the `status` label of the backlog gauge. */
 export const OUTBOX_BACKLOG_STATUS = {
   pending: 'pending',
   dead: 'dead',
   /**
-   * В доставке (захвачено). Растущее число — проходы не доходят до отметок
-   * (падение процесса, проход дольше окна перехвата): без ряда это не видно.
+   * Being delivered (claimed). A growing number means passes do not reach the marks
+   * (a process crash, a pass longer than the reclaim window): without the series this is invisible.
    */
   dispatching: 'dispatching',
 } as const;
 
-/** Закрытый набор метки `status` gauge backlog'а. */
+/** The closed set of the `status` label of the backlog gauge. */
 export const OUTBOX_BACKLOG_STATUSES = [
   OUTBOX_BACKLOG_STATUS.pending,
   OUTBOX_BACKLOG_STATUS.dead,

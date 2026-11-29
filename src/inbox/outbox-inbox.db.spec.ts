@@ -20,7 +20,7 @@ import { OutboxInbox } from './outbox-inbox';
 const TABLE = 'ob_inbox';
 const NOW = new Date('2026-11-01T12:00:00.000Z');
 
-/** Inbox на настоящей базе: эффект обработки — ровно один на (получатель, сообщение). */
+/** Inbox on a real database: exactly one processing effect per (consumer, message). */
 describeDb('OutboxInbox', () => {
   let database: TestDatabase;
   let inbox: OutboxInbox;
@@ -57,7 +57,7 @@ describeDb('OutboxInbox', () => {
     await database.pool.query(`TRUNCATE ${TABLE}, effects`);
   });
 
-  it('первая доставка — обработка в транзакции получателя; повтор — пропуск; другой получатель — своя обработка', async () => {
+  it('first delivery is processed in the receiver transaction; a repeat is skipped; another consumer processes its own', async () => {
     const first = await processInTx('billing', 'm-1', 'billing:1');
     const repeat = await processInTx('billing', 'm-1', 'billing:again');
     const other = await processInTx('audit', 'm-1', 'audit:1');
@@ -71,23 +71,23 @@ describeDb('OutboxInbox', () => {
     await expect(inbox.seen('billing', 'm-1')).resolves.toBe(true);
   });
 
-  it('обработка упала — откатилась и отметка: повтор обрабатывает заново', async () => {
+  it('processing failed: the mark is rolled back too, a repeat processes again', async () => {
     const failure = await rejectionOf(
       database.db.transaction((tx) =>
         inbox.once(tx, 'billing', 'm-2', async () => {
           await tx.execute(`INSERT INTO effects VALUES ('half-done')`);
-          throw new Error('сбой обработки');
+          throw new Error('processing failure');
         }),
       ),
     );
     const retry = await processInTx('billing', 'm-2', 'billing:2');
 
-    expect((failure as Error).message).toBe('сбой обработки');
+    expect((failure as Error).message).toBe('processing failure');
     expect(retry).toEqual({ processed: true, result: 'billing:2' });
     expect(await effects()).toEqual(['billing:2']);
   });
 
-  it('два одновременных повтора одного сообщения: второй ждёт COMMIT первого и обработку пропускает', async () => {
+  it('two simultaneous repeats of one message: the second waits for the COMMIT of the first and skips processing', async () => {
     const holder = await openTransaction(database.url);
     try {
       await holder.query(
@@ -105,7 +105,7 @@ describeDb('OutboxInbox', () => {
     expect(await effects()).toEqual(['first']);
   });
 
-  it('schema: DDL и схема drizzle — в своей схеме, inbox с той же схемой работает', async () => {
+  it('schema: the DDL and the drizzle schema in their own schema, inbox with the same schema works', async () => {
     const options = { name: 'inbox_in_schema', schema: 'inbox_app', timestamps: OUTBOX_TIMESTAMP.zoned };
     await database.pool.query('CREATE SCHEMA IF NOT EXISTS inbox_app');
     for (const statement of inboxTableSql(options).split('--> statement-breakpoint')) {
@@ -127,7 +127,7 @@ describeDb('OutboxInbox', () => {
     expect(() => inboxTableSql({ ...options, schema: 'x"y' })).toThrow('schema');
   });
 
-  it('корневая база вместо транзакции, пустые ключи — отказ до запроса', async () => {
+  it('the root database instead of a transaction, empty keys: refused before the query', async () => {
     const errors = [
       await rejectionOf(inbox.once(database.db as unknown as OutboxTransaction, 'c', 'm', async () => 1)),
       await rejectionOf(inbox.once(asTransaction(database.db), '', 'm', async () => 1)),
@@ -138,13 +138,13 @@ describeDb('OutboxInbox', () => {
     expect((await database.pool.query(`SELECT count(*)::int AS n FROM ${TABLE}`)).rows).toEqual([{ n: 0 }]);
   });
 
-  it('seen: негодные ключи — отказ до запроса, как у once', async () => {
+  it('seen: unusable keys are refused before the query, as in once', async () => {
     const errors = [
       await rejectionOf(inbox.seen(undefined as unknown as string, 'm')),
       await rejectionOf(inbox.seen('c', '')),
       await rejectionOf(inbox.seen('x'.repeat(129), 'm')),
       await rejectionOf(inbox.seen('c', 'm\u0000')),
-      // Непарный суррогат драйвер заменил бы на U+FFFD: хранимый ключ ≠ ключ в JS.
+      // The driver would replace a lone surrogate with U+FFFD: the stored key ≠ the key in JS.
       await rejectionOf(inbox.seen('c\ud800', 'm')),
       await rejectionOf(inbox.once(asTransaction(database.db), 'c', 'm\udc00', async () => 1)),
     ];
@@ -159,7 +159,7 @@ describeDb('OutboxInbox', () => {
     ]);
   });
 
-  it('once: длина ключа — в знаках, как у varchar(128): 128 знаков вне BMP проходят, 129 — отказ', async () => {
+  it('once: the key length is in characters, as in varchar(128): 128 characters outside the BMP pass, 129 are refused', async () => {
     const wide = '😀'.repeat(128);
 
     const accepted = await processInTx('c', wide, 'wide');
@@ -173,7 +173,7 @@ describeDb('OutboxInbox', () => {
     });
   });
 
-  it('исполнитель без числа строк (rowCount null): once не пропускает обработку молча, а отказывает', async () => {
+  it('an executor without a row count (rowCount null): once does not skip processing silently but refuses', async () => {
     const handled: string[] = [];
     const outcome = await rejectionOf(
       database.db.transaction((tx) => {
@@ -197,7 +197,7 @@ describeDb('OutboxInbox', () => {
     expect(handled).toEqual([]);
   });
 
-  it('prune удаляет отметки старше срока, не трогая свежие', async () => {
+  it('prune deletes marks older than the retention without touching fresh ones', async () => {
     await database.db.transaction((tx) =>
       inbox.once(tx, 'c', 'old', async () => 0, new Date(NOW.getTime() - 10_000)),
     );
@@ -210,7 +210,7 @@ describeDb('OutboxInbox', () => {
     await expect(inbox.seen('c', 'old')).resolves.toBe(false);
   });
 
-  it('имя inbox, чьё производное имя индекса длиннее 63 байт, — отказ и в DDL, и в схеме; на пределе — таблица под тем же именем', async () => {
+  it('an inbox name whose derived index name is longer than 63 bytes is refused both in DDL and in the schema; at the limit, a table under the same name', async () => {
     const long = `i${'x'.repeat(46)}`; // + _processed_at_idx = 64
     const edge = `i${'x'.repeat(45)}`; // = 63
 
@@ -233,7 +233,7 @@ describeDb('OutboxInbox', () => {
     expect(rows.map((row) => row.name)).toEqual([`${edge}_pkey`, `${edge}_processed_at_idx`].sort());
   });
 
-  it('схема drizzle и DDL описывают одну таблицу: колонки, PK и индекс', async () => {
+  it('the drizzle schema and the DDL describe one table: columns, PK and index', async () => {
     const config = getTableConfig(defineInboxTable({ name: TABLE, timestamps: OUTBOX_TIMESTAMP.zoned }));
     const { rows } = await database.pool.query<{ name: string; type: string; notnull: boolean }>(
       `SELECT attname AS name, format_type(atttypid, atttypmod) AS type, attnotnull AS notnull

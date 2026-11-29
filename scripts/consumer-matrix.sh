@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Матрица потребителей: собранный пакет (npm pack) ставится в одноразовые
-# проекты с разными настройками модулей, и в каждом таблица из
-# `defineOutboxTable` передаётся СОБСТВЕННЫМ функциям drizzle потребителя
-# (`getTableName`, `db.insert`). Проверяются tsc и ts-jest: в реальной эксплуатации проект на
-# `module: commonjs` + TypeScript 6 + ts-jest 29 падал под ts-jest TS2345
-# («Property 'config' is protected…»: типы drizzle из .d.ts и .d.cts одной
-# установки), а tsc на том же дереве был зелёным.
+# Consumer matrix: the built package (npm pack) is installed into throwaway
+# projects with different module settings, and in each one the table from
+# `defineOutboxTable` is passed to the consumer's OWN drizzle functions
+# (`getTableName`, `db.insert`). tsc and ts-jest are checked: in real use a project on
+# `module: commonjs` + TypeScript 6 + ts-jest 29 failed under ts-jest with TS2345
+# ("Property 'config' is protected…": drizzle types from .d.ts and .d.cts of one
+# installation), while tsc on the same tree was green.
 #
-# Запуск: scripts/consumer-matrix.sh. Каталоги — из mkdtemp, удаляются в конце.
-# Версии инструментов — как у потребителя, на котором дефект проявился.
+# Run: scripts/consumer-matrix.sh. Directories come from mkdtemp and are removed at the end.
+# Tool versions are those of the consumer where the defect showed up.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/outbox-consumers-XXXXXX")"
@@ -29,9 +29,9 @@ import { outboxBullmqPort } from '@hoshinotatsuya/outbox/bullmq';
 import { outboxWebhookPort } from '@hoshinotatsuya/outbox/webhook';
 import { pgExecutor, withPgTransaction } from '@hoshinotatsuya/outbox/pg';
 
-// skipLibCheck прячет ошибки в декларациях пакета, а нерезолвящийся импорт в них
-// молча становится any: тогда таблица «принимается» чем угодно. Утверждение
-// ниже не компилируется, если хоть один экспорт стал any.
+// skipLibCheck hides errors in the package declarations, and an unresolved import in them
+// silently becomes any: then the table is "accepted" by anything. The assertion
+// below does not compile if even one export became any.
 type IsAny<T> = 0 extends 1 & T ? true : false;
 type NotAny<T> = IsAny<T> extends true ? never : true;
 export const typed: [
@@ -42,7 +42,7 @@ export const typed: [
 
 export const outbox = defineOutboxTable({ name: 'app_outbox', timestamps: OUTBOX_TIMESTAMP.zoned });
 export const tableName: string = getTableName(outbox);
-// Колонка headers — в ТИПЕ таблицы с headers: true (до 0.7.0 была только в рантайме).
+// The headers column is in the TYPE of a table with headers: true (before 0.7.0 it existed only at runtime).
 export const traced = defineOutboxTable({ name: 'app_traced', timestamps: OUTBOX_TIMESTAMP.zoned, headers: true });
 export const selectHeaders = (db: NodePgDatabase) => db.select({ headers: traced.headers }).from(traced);
 export const insertRaw = (db: NodePgDatabase) =>
@@ -55,7 +55,7 @@ export const enqueueInTransaction = (db: NodePgDatabase) =>
 
 SPEC_TS="import { tableName } from './consumer';
 
-it('таблица библиотеки принимается функциями drizzle потребителя', () => {
+it('the library table is accepted by the consumer drizzle functions', () => {
   expect(tableName).toBe('app_outbox');
 });
 "
@@ -63,7 +63,7 @@ it('таблица библиотеки принимается функциям�
 failures=0
 run_case() {
   local label="$1" module="$2" resolution="$3" type="$4" jest="$5"
-  # Версии потребителя: по умолчанию — на которых дефект проявился; latest — последние.
+  # Consumer versions: by default those where the defect showed up; latest means the newest.
   local drizzle="${6:-0.45.2}" pg="${7:-8.21.0}" typescript="${8:-6.0.3}"
   local dir="${WORK}/${label}"
   mkdir -p "${dir}/src"
@@ -107,7 +107,7 @@ JSON
 }
 JSON
   printf '%s' "${CONSUMER_TS}" >"${dir}/src/consumer.ts"
-  # ESM с nodenext требует расширение в относительном импорте; CJS-раннер jest — без него.
+  # ESM with nodenext requires an extension in a relative import; the CJS jest runner works without it.
   if [[ "${type}" == "module" && "${resolution}" == "nodenext" ]]; then
     printf '%s' "${SPEC_TS}" | sed "s#'./consumer'#'./consumer.js'#" >"${dir}/src/consumer.spec.ts"
   else
@@ -122,28 +122,28 @@ module.exports = {
 };
 JS
   (cd "${dir}" && pnpm install --prefer-offline --silent >"${dir}/install.log" 2>&1) || {
-    echo "${label}: установка не прошла"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
+    echo "${label}: install failed"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
   }
   if (cd "${dir}" && node_modules/.bin/tsc -p tsconfig.json >"${dir}/tsc.log" 2>&1); then
-    echo "${label}: tsc — зелёный"
+    echo "${label}: tsc green"
   else
-    echo "${label}: tsc — КРАСНЫЙ"; head -5 "${dir}/tsc.log"; failures=$((failures + 1))
+    echo "${label}: tsc RED"; head -5 "${dir}/tsc.log"; failures=$((failures + 1))
   fi
-  # Рантайм того же условия, которое выбирают декларации: import для ESM-проекта, require — для CJS.
+  # Runtime of the same condition the declarations choose: import for an ESM project, require for CJS.
   local runtime='const o = require("@hoshinotatsuya/outbox"); require("@hoshinotatsuya/outbox/bullmq"); require("@hoshinotatsuya/outbox/webhook"); require("@hoshinotatsuya/outbox/pg"); if (typeof o.OutboxStore !== "function") process.exit(1);'
   if [[ "${type}" == "module" ]]; then
     runtime='const o = await import("@hoshinotatsuya/outbox"); await import("@hoshinotatsuya/outbox/bullmq"); await import("@hoshinotatsuya/outbox/webhook"); await import("@hoshinotatsuya/outbox/pg"); if (typeof o.OutboxStore !== "function") process.exit(1);'
   fi
   if (cd "${dir}" && node --input-type="$([[ "${type}" == "module" ]] && echo module || echo commonjs)" -e "${runtime}" >"${dir}/runtime.log" 2>&1); then
-    echo "${label}: рантайм входов — зелёный"
+    echo "${label}: entry point runtime green"
   else
-    echo "${label}: рантайм входов — КРАСНЫЙ"; head -5 "${dir}/runtime.log"; failures=$((failures + 1))
+    echo "${label}: entry point runtime RED"; head -5 "${dir}/runtime.log"; failures=$((failures + 1))
   fi
   if [[ "${jest}" == "jest" ]]; then
     if (cd "${dir}" && node_modules/.bin/jest --maxWorkers=2 >"${dir}/jest.log" 2>&1); then
-      echo "${label}: ts-jest — зелёный ($(grep -E '^Tests:' "${dir}/jest.log"))"
+      echo "${label}: ts-jest green ($(grep -E '^Tests:' "${dir}/jest.log"))"
     else
-      echo "${label}: ts-jest — КРАСНЫЙ"; grep -E 'TS[0-9]+|Tests:' "${dir}/jest.log" | head -5; failures=$((failures + 1))
+      echo "${label}: ts-jest RED"; grep -E 'TS[0-9]+|Tests:' "${dir}/jest.log" | head -5; failures=$((failures + 1))
     fi
   fi
 }
@@ -153,13 +153,13 @@ run_case node16 node16 node16 commonjs jest
 run_case nodenext nodenext nodenext commonjs jest
 run_case bundler-esm esnext bundler module tsc-only
 run_case nodenext-esm nodenext nodenext module tsc-only
-# Последние версии: drizzle-orm и pg — latest, TypeScript 7 (компилятор на Go; ts-jest его не поддерживает — только tsc).
+# Newest versions: drizzle-orm and pg latest, TypeScript 7 (the Go compiler; ts-jest does not support it, tsc only).
 run_case latest-commonjs-ts7 commonjs "" commonjs tsc-only 0.45.4 8.23.1 7.0.2
 run_case latest-nodenext-esm-ts7 nodenext nodenext module tsc-only 0.45.4 8.23.1 7.0.2
 run_case latest-node16-ts6 node16 node16 commonjs jest 0.45.4 8.23.1 6.0.3
 
 if [[ "${failures}" -gt 0 ]]; then
-  echo "матрица потребителей: красных ${failures}"
+  echo "consumer matrix: ${failures} red"
   exit 1
 fi
-echo "матрица потребителей: все зелёные"
+echo "consumer matrix: all green"

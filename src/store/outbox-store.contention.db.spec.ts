@@ -22,28 +22,28 @@ const TABLE = 'ob_contention';
 const INBOX = 'ob_contention_inbox';
 const NOW = new Date('2026-11-01T12:00:00.000Z');
 const at = (offsetMs: number): Date => new Date(NOW.getTime() + offsetMs);
-/** Сколько ждём операцию второй реплики, прежде чем назвать её заблокированной. */
+/** How long we wait for the second replica's operation before calling it blocked. */
 const BLOCKED_AFTER_MS = 3_000;
 
 /**
- * Несколько реплик одновременно: операция второй реплики идёт, пока первая
- * держит свои строки в незакрытой транзакции (так выглядит её инструкция в
- * полёте). Вторая обязана ни ждать первую, ни остаться без работы, когда
- * свободной работы достаточно.
+ * Several replicas at once: the operation of the second replica runs while the first
+ * holds its rows in an open transaction (that is what its statement in flight
+ * looks like). The second must neither wait for the first nor stay without work when
+ * there is enough free work.
  */
-describeDb('OutboxStore: одновременные реплики', () => {
+describeDb('OutboxStore: concurrent replicas', () => {
   let database: TestDatabase;
   let holder: Client | null = null;
 
   const pool = () => database.pool;
   const storeOf = (options: Partial<OutboxOptions> = {}) =>
     new OutboxStore(database.db, { table: TABLE, ...options }, { random: () => 0.5 });
-  /** Хранилище первой реплики: её инструкции идут в незакрытой транзакции `holder`. */
+  /** The first replica's store: its statements run in the open `holder` transaction. */
   const holderStore = async (options: Partial<OutboxOptions> = {}): Promise<OutboxStore> => {
     holder = await openTransaction(database.url);
     return new OutboxStore(pgExecutor(holder), { table: TABLE, ...options }, { random: () => 0.5 });
   };
-  /** Готовые события: у каждого типа свои, тип «a» старше «b» — строгий порядок отдал бы всю пачку ему. */
+  /** Ready events: each type has its own, type "a" is older than "b", so a strict order would give it the whole batch. */
   const ready = async (kinds: readonly string[], perKind: number): Promise<void> => {
     await pool().query(
       `INSERT INTO ${TABLE} (aggregate_type, aggregate_id, event_type, payload, status, next_attempt_at, created_at)
@@ -85,34 +85,31 @@ describeDb('OutboxStore: одновременные реплики', () => {
     }
   });
 
-  describe('захват во время чужого захвата', () => {
+  describe("a claim during someone else's claim", () => {
     it.each([
-      ['строгий порядок', {}, ['a', 'b', 'c']],
-      ['справедливость, три типа', { fairness: OUTBOX_FAIRNESS.aggregateType }, ['a', 'b', 'c']],
-      ['справедливость, один тип', { fairness: OUTBOX_FAIRNESS.aggregateType }, ['a']],
+      ['strict order', {}, ['a', 'b', 'c']],
+      ['fairness, three types', { fairness: OUTBOX_FAIRNESS.aggregateType }, ['a', 'b', 'c']],
+      ['fairness, one type', { fairness: OUTBOX_FAIRNESS.aggregateType }, ['a']],
       [
-        'справедливость и порядок агрегата',
+        'fairness and aggregate order',
         { fairness: OUTBOX_FAIRNESS.aggregateType, ordering: OUTBOX_ORDERING.aggregate },
         ['a', 'b'],
       ],
-    ] as const)(
-      '%s: вторая реплика получает полную пачку из свободных строк',
-      async (_name, options, kinds) => {
-        await ready(kinds, 40);
-        const first = await (await holderStore(options)).claimBatch(20, NOW);
+    ] as const)('%s: the second replica gets a full batch of free rows', async (_name, options, kinds) => {
+      await ready(kinds, 40);
+      const first = await (await holderStore(options)).claimBatch(20, NOW);
 
-        const second = await storeOf(options).claimBatch(20, NOW);
+      const second = await storeOf(options).claimBatch(20, NOW);
 
-        const firstIds = new Set(first.map((event) => event.id));
-        expect({
-          first: first.length,
-          second: second.length,
-          overlap: second.filter((event) => firstIds.has(event.id)).length,
-        }).toEqual({ first: 20, second: 20, overlap: 0 });
-      },
-    );
+      const firstIds = new Set(first.map((event) => event.id));
+      expect({
+        first: first.length,
+        second: second.length,
+        overlap: second.filter((event) => firstIds.has(event.id)).length,
+      }).toEqual({ first: 20, second: 20, overlap: 0 });
+    });
 
-    it('справедливость под конкуренцией: вторая пачка — по-прежнему из всех типов', async () => {
+    it('fairness under contention: the second batch is still from all types', async () => {
       await ready(['a', 'b', 'c'], 40);
       await (await holderStore({ fairness: OUTBOX_FAIRNESS.aggregateType })).claimBatch(21, NOW);
 
@@ -126,7 +123,7 @@ describeDb('OutboxStore: одновременные реплики', () => {
     });
   });
 
-  it('прунинг во время чужого прунинга: вторая реплика не ждёт строк первой и удаляет другие', async () => {
+  it("pruning during someone else's pruning: the second replica does not wait for the first one's rows and deletes others", async () => {
     await pool().query(
       `INSERT INTO ${TABLE} (aggregate_type, aggregate_id, event_type, payload, status, next_attempt_at, published_at, created_at)
        SELECT 'agg', 'pub-' || g, 'test.changed', '{}', 'published', $1, $1, $1 FROM generate_series(1, 10) AS g`,
@@ -139,7 +136,7 @@ describeDb('OutboxStore: одновременные реплики', () => {
     expect({ firstDeleted, second }).toEqual({ firstDeleted: 5, second: { value: 5 } });
   });
 
-  it('прунинг inbox во время чужого: вторая реплика не ждёт строк первой и удаляет другие', async () => {
+  it("inbox pruning during someone else's: the second replica does not wait for the first one's rows and deletes others", async () => {
     await pool().query(`INSERT INTO ${INBOX} SELECT 'c', 'm-' || g, $1 FROM generate_series(1, 10) AS g`, [
       at(-60_000),
     ]);
@@ -151,7 +148,7 @@ describeDb('OutboxStore: одновременные реплики', () => {
     expect({ firstDeleted, second }).toEqual({ firstDeleted: 5, second: { value: 5 } });
   });
 
-  it('фикстура не выродилась: первая реплика действительно держит свои строки', async () => {
+  it('the fixture did not degenerate: the first replica really holds its rows', async () => {
     await ready(['a'], 5);
     await (await holderStore()).claimBatch(5, NOW);
 
@@ -162,7 +159,7 @@ describeDb('OutboxStore: одновременные реплики', () => {
     expect(locked).toBe('blocked');
   });
 
-  it('шпион исполнителя принимает и строковый запрос — как pgExecutor и drizzle', async () => {
+  it('the executor spy accepts a string query too, like pgExecutor and drizzle', async () => {
     const spy = spyExecutor(pgExecutor(database.pool));
 
     const result = await spy.executor.execute('SELECT 1 AS one');

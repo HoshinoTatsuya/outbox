@@ -31,7 +31,7 @@ const delivery = (eventType: string, payload: unknown): OutboxDelivery => ({
 });
 
 describe('OutboxHandlers', () => {
-  it('доставка уходит обработчику своего типа с payload, запросом и сигналом', async () => {
+  it('a delivery goes to the handler of its type with the payload, the request and the signal', async () => {
     const seen: unknown[] = [];
     const handlers = new OutboxHandlers()
       .register('a', async (payload, d, context) => {
@@ -47,18 +47,18 @@ describe('OutboxHandlers', () => {
     expect({ a: handlers.has('a'), z: handlers.has('z') }).toEqual({ a: true, z: false });
   });
 
-  it('второй обработчик того же типа — исключение, первый остаётся', async () => {
+  it('a second handler of the same type is an exception, the first one stays', async () => {
     const first = jest.fn(async () => undefined);
     const handlers = new OutboxHandlers().register('a', first);
 
-    expect(() => handlers.register('a', async () => undefined)).toThrow('уже зарегистрирован');
+    expect(() => handlers.register('a', async () => undefined)).toThrow('is already registered');
     await handlers.deliver(delivery('a', {}), { signal: new AbortController().signal });
     expect(first).toHaveBeenCalledTimes(1);
   });
 
-  it('тип без обработчика — отказ доставки с причиной (повтор, а не потеря)', async () => {
+  it('a type without a handler is a delivery failure with a reason (a retry, not a loss)', async () => {
     await expect(
       new OutboxHandlers().deliver(delivery('nobody', {}), { signal: new AbortController().signal }),
-    ).rejects.toThrow('outbox: нет обработчика события nobody');
+    ).rejects.toThrow('outbox: no handler for event nobody');
   });
 });

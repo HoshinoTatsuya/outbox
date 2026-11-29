@@ -1,10 +1,10 @@
 import type { OutboxConfig } from '../types/outbox-config.type';
 
 /**
- * Пауза до следующей попытки после `attempts` потраченных: экспонента от базы
- * с крышкой `backoffMaxMs` плюс jitter `[0, backoffBaseMs)` — чтобы события,
- * упавшие вместе, не повторялись в ногу. Крышка — до jitter: пауза не
- * превышает `backoffMaxMs + backoffBaseMs`.
+ * The pause before the next attempt after `attempts` spent: an exponent of the base
+ * capped at `backoffMaxMs` plus jitter `[0, backoffBaseMs)`, so that events
+ * that failed together do not retry in lockstep. The cap applies before jitter: the pause does not
+ * exceed `backoffMaxMs + backoffBaseMs`.
  */
 export const outboxBackoffMs = (
   attempts: number,

@@ -1,11 +1,11 @@
 'use strict';
 /**
- * Замер пропускной способности ЧЕРЕЗ API потребителя: `OutboxRelay.start` — как
- * в приложении, а не цикл хранилища. Запуск:
+ * Throughput measured THROUGH the consumer API: `OutboxRelay.start`, as
+ * in an application, not a store loop. Run:
  * `pnpm build && scripts/with-postgres.sh node bench/relay.cjs`.
- * Доставка пустая: меряется outbox, а не получатель. Каждый случай —
- * свежая таблица с готовым backlog'ом; итог — событий в секунду до полного
- * разбора (или до потолка ожидания `BENCH_RELAY_MAX_MS`).
+ * Delivery is empty: the outbox is measured, not the receiver. Each case is
+ * a fresh table with a ready backlog; the result is events per second until the backlog is
+ * fully drained (or until the `BENCH_RELAY_MAX_MS` wait ceiling).
  */
 const { performance } = require('node:perf_hooks');
 const { drizzle } = require('drizzle-orm/node-postgres');
@@ -59,7 +59,7 @@ async function run(url, { rows, replicas, pollMs, batchSize }) {
   }
   const finished = performance.now();
   const seconds = (finished - started) / 1000;
-  // Чистый темп — от первой доставки: первый тик приходит через pollMs после start.
+  // The net rate counts from the first delivery: the first tick comes pollMs after start.
   const net = delivered > 0 ? delivered / ((finished - first) / 1000) : 0;
   await Promise.all(relays.map((relay) => relay.stop({ deadlineMs: 5_000 })));
   await pool.end();
@@ -69,7 +69,7 @@ async function run(url, { rows, replicas, pollMs, batchSize }) {
 (async () => {
   const url = process.env.PG_TEST_URL;
   if (!url) {
-    throw new Error('PG_TEST_URL не задан: запуск через scripts/with-postgres.sh');
+    throw new Error('PG_TEST_URL is not set: run through scripts/with-postgres.sh');
   }
   const cases = (process.env.BENCH_RELAY_CASES ?? '20000x1,20000x4,100000x1,100000x4').split(',').map((spec) => {
     const [rows, replicas] = spec.split('x').map(Number);

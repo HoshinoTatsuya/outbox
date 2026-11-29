@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import type { OutboxDelivery } from '../types/outbox-delivery.type';
 
 /**
- * Стабильный ключ запроса доставки — для дедупликации у получателя (jobId
- * очереди, `Idempotency-Key`). Одно событие — его id; слитый запрос — хэш id
- * всех его событий: повтор того же набора даёт тот же ключ.
+ * A stable delivery request key, for deduplication at the receiver (a queue jobId,
+ * `Idempotency-Key`). One event: its id; a coalesced request: a hash of the ids
+ * of all its events, so a repeat of the same set gives the same key.
  */
 export const outboxDeliveryKey = (delivery: OutboxDelivery): string => {
   const ids = delivery.messages.map((message) => message.id);

@@ -1,10 +1,10 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** DEFAULT колонки `id`: встроенная функция PG13+ или функция расширения uuid-ossp. */
+/** DEFAULT of the `id` column: the PG13+ built-in function or the uuid-ossp extension function. */
 export const OUTBOX_ID_DEFAULT = {
-  /** Встроенная, без расширения — для новых таблиц. */
+  /** Built in, without an extension: for new tables. */
   genRandomUuid: 'gen_random_uuid()',
-  /** Расширение uuid-ossp — форма таблиц, созданных до перехода на встроенную. */
+  /** The uuid-ossp extension: the form of tables created before the switch to the built-in one. */
   uuidGenerateV4: 'uuid_generate_v4()',
 } as const;
 

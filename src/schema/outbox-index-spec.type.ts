@@ -1,6 +1,6 @@
-/** Индекс таблицы outbox, каким он обязан быть: имя, колонки, частичность. */
+/** An outbox table index as it must be: name, columns, partiality. */
 export interface OutboxIndexSpec {
-  /** Ключ в `indexNames`. */
+  /** Key in `indexNames`. */
   readonly key:
     | 'statusNextAttempt'
     | 'statusPublishedAt'
@@ -9,8 +9,8 @@ export interface OutboxIndexSpec {
     | 'aggregateOrder'
     | 'fairness';
   readonly name: string;
-  /** Колонки btree по порядку. */
+  /** btree columns in order. */
   readonly columns: readonly string[];
-  /** Частичный индекс — `status IN (…)` этих статусов; `null` — полный. */
+  /** A partial index, `status IN (…)` of these statuses; `null` means a full one. */
   readonly statuses: readonly string[] | null;
 }

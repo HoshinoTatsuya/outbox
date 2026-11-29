@@ -1,8 +1,8 @@
 'use strict';
 /**
- * Распухание головы индекса захвата при длинной транзакции любого клиента:
- * N событий через enqueue → claim → markPublished, затем VACUUM; цена пустого
- * захвата и что видит `store.horizon()`. Запуск:
+ * Capture index head bloat during a long transaction of any client:
+ * N events through enqueue → claim → markPublished, then VACUUM; the cost of an empty
+ * claim and what `store.horizon()` sees. Run:
  * `pnpm build && scripts/with-postgres.sh node bench/bloat.cjs`.
  */
 const { performance } = require('node:perf_hooks');
@@ -68,7 +68,7 @@ async function run(url, hold) {
 (async () => {
   const url = process.env.PG_TEST_URL;
   if (!url) {
-    throw new Error('PG_TEST_URL не задан: запуск через scripts/with-postgres.sh');
+    throw new Error('PG_TEST_URL is not set: run through scripts/with-postgres.sh');
   }
   console.log(JSON.stringify(await run(url, false)));
   console.log(JSON.stringify(await run(url, true)));

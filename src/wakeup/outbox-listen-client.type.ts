@@ -1,7 +1,7 @@
 /**
- * Соединение для `LISTEN` — структурно, как `Client` из pg: выделенное
- * (не из пула: пул отдаёт соединение другим запросам, и подписка ушла бы с
- * ним), уже подключённое.
+ * A connection for `LISTEN`, structurally like `Client` from pg: a dedicated one
+ * (not from a pool: a pool hands the connection to other queries, and the subscription would go away with
+ * it), already connected.
  */
 export interface OutboxListenClient {
   query(text: string): Promise<unknown>;

@@ -4,11 +4,11 @@ import { OUTBOX_TIMESTAMP } from '../constants/outbox-timestamp.constant';
 import { defineOutboxTable, type OutboxTableWithHeaders } from './define-outbox-table';
 
 /**
- * Типы таблицы. Отдельный файл: ошибка типов роняет компиляцию всего файла
- * спеки, и проверка типов не должна утаскивать с собой проверки поведения.
+ * Table types. A separate file: a type error fails the compilation of the whole spec
+ * file, and the type check must not drag the behaviour checks down with it.
  */
-describe('defineOutboxTable: тип таблицы', () => {
-  it('headers: true — колонка headers есть и в рантайме, и в типе таблицы', () => {
+describe('defineOutboxTable: table type', () => {
+  it('headers: true gives the headers column both at runtime and in the table type', () => {
     const table: OutboxTableWithHeaders = defineOutboxTable({
       name: 'ob_typed',
       timestamps: OUTBOX_TIMESTAMP.zoned,
@@ -23,10 +23,10 @@ describe('defineOutboxTable: тип таблицы', () => {
     ]);
   });
 
-  it('без headers — колонки нет ни в рантайме, ни в типе', () => {
+  it('without headers there is no column, neither at runtime nor in the type', () => {
     const table = defineOutboxTable({ name: 'ob_plain', timestamps: OUTBOX_TIMESTAMP.zoned });
 
-    // @ts-expect-error — у таблицы без опции headers колонки headers нет.
+    // @ts-expect-error: a table without the headers option has no headers column.
     const absent: unknown = table.headers;
 
     expect(absent).toBeUndefined();

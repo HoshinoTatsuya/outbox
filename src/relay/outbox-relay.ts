@@ -26,15 +26,15 @@ import { groupForDispatch } from './group-for-dispatch';
 import type { OutboxRelayDeps } from './outbox-relay-deps.type';
 import { withinCeiling } from './within-ceiling';
 
-/** Исход одного запроса доставки. */
+/** Outcome of one delivery request. */
 interface Outcome {
   readonly verdict: OutboxVerdict;
   readonly reason: string;
-  /** Прервано остановкой релея: вернуть в PENDING без попытки и без паузы типа. */
+  /** Interrupted by the relay stop: back to PENDING without an attempt and without a type pause. */
   readonly released?: boolean;
 }
 
-/** Состояние прохода: первый отказ backpressure по каждому типу. */
+/** Pass state: the first backpressure refusal for each type. */
 type Deferrals = Map<string, string>;
 
 const EMPTY_REPORT: OutboxPassReport = {
@@ -52,26 +52,26 @@ const EMPTY_REPORT: OutboxPassReport = {
 };
 
 /**
- * At-least-once доставка: проход захватывает батч, доставляет его скользящим
- * окном через порт с потолком на каждый запрос и отмечает исходы — только в
- * своём захвате.
+ * At-least-once delivery: a pass claims a batch, delivers it through the port with a sliding
+ * window and a ceiling on each request, and marks the outcomes, only in
+ * its own claim.
  *
- * Реплики. Релей идёт на каждой реплике, лидер не нужен: захват исключителен
- * сам (`FOR UPDATE SKIP LOCKED`), цена — лишний индексный запрос на реплику раз
- * в опрос. Доставка НЕ дедуплицирована: повтор возможен (отметка не прошла,
- * проход дольше окна перехвата, остановка посреди прохода), получатель обязан
- * быть идемпотентным.
+ * Replicas. The relay runs on every replica, no leader is needed: the claim is exclusive
+ * by itself (`FOR UPDATE SKIP LOCKED`); the cost is one extra index query per replica per
+ * poll. Delivery is NOT deduplicated: a repeat is possible (a mark failed,
+ * a pass longer than the reclaim window, a stop in the middle of a pass), the receiver must
+ * be idempotent.
  *
- * Отсрочка (`defer`): первый отказ backpressure в проходе останавливает
- * обращения к получателю ЭТОГО типа — остальные его события откладываются,
- * не отправляясь, — и тип не захватывается до конца паузы. Пауза по типу:
- * перегрузка одного получателя не держит доставку другим.
+ * Deferral (`defer`): the first backpressure refusal in a pass stops
+ * calls to the receiver of THAT type: its other events are deferred
+ * without being sent, and the type is not claimed until the pause ends. The pause is per type:
+ * overload of one receiver does not hold delivery to others.
  *
- * Отказ самого прохода (база недоступна) процесс не роняет: события останутся
- * PENDING/DISPATCHING, их подхватит следующий проход или перехват.
+ * A failure of the pass itself (database unavailable) does not crash the process: the events stay
+ * PENDING/DISPATCHING, the next pass or a reclaim picks them up.
  */
 export class OutboxRelay {
-  /** Потолок ожидания отметок после прерывания по дедлайну остановки, по умолчанию. */
+  /** Default wait ceiling for marks after an interruption at the stop deadline. */
   private static readonly _STOP_MARKS_TIMEOUT_MS = 5_000;
 
   private readonly _classify: OutboxClassifier;
@@ -80,26 +80,26 @@ export class OutboxRelay {
 
   private readonly _clock: () => Date;
 
-  /** Порт метрик без бросков (`safeOutboxMetrics`). */
+  /** A metrics port without throws (`safeOutboxMetrics`). */
   private readonly _metrics: OutboxMetrics | undefined;
 
-  /** До какого момента тип не захватывается: его получатель отказал backpressure. */
+  /** Until when a type is not claimed: its receiver refused with backpressure. */
   private readonly _pausedUntil = new Map<string, number>();
 
   private _running: Promise<OutboxPassReport> | null = null;
 
-  /** Идущий проход «досуха» (single-flight тика). */
+  /** The running "drain" pass (single-flight of the tick). */
   private _draining: Promise<OutboxDrainReport> | null = null;
 
-  /** Поколение запуска: `stop()` его меняет, и проход «досуха» не начинает следующий проход. */
+  /** Start generation: `stop()` changes it, and a "drain" pass does not start the next pass. */
   private _generation = 0;
 
-  /** Пробуждение пришло во время серии: после неё — ещё одна (событие могло записаться после захвата). */
+  /** A wakeup came during a series: after it, one more (an event may have been written after the claim). */
   private _wakePending = false;
 
   private _unsubscribe: (() => void) | null = null;
 
-  /** Остановка по дедлайну: прерывает идущие доставки прохода. */
+  /** Stop at the deadline: interrupts the running deliveries of the pass. */
   private _stopping = new AbortController();
 
   private _timer: NodeJS.Timeout | null = null;
@@ -112,16 +112,16 @@ export class OutboxRelay {
   }
 
   /**
-   * Опрос раз в `pollIntervalMs`; каждый тик — проход «досуха» (`drain`):
-   * полная пачка — следующий захват сразу, в пределах `drainBudgetMs`. Таймер
-   * не держит процесс (`unref`).
+   * Polling every `pollIntervalMs`; each tick is a "drain" pass (`drain`):
+   * a full batch means the next claim at once, within `drainBudgetMs`. The timer
+   * does not hold the process (`unref`).
    */
   public start(pollIntervalMs: number): void {
     if (!Number.isInteger(pollIntervalMs) || pollIntervalMs < 1 || pollIntervalMs > TIMER_MAX_DELAY_MS) {
-      throw new OutboxConfigError('pollIntervalMs', `ожидалось целое от 1 до ${TIMER_MAX_DELAY_MS}`);
+      throw new OutboxConfigError('pollIntervalMs', `expected an integer from 1 to ${TIMER_MAX_DELAY_MS}`);
     }
     if (this._timer !== null) {
-      throw new Error('outbox: релей уже запущен');
+      throw new Error('outbox: relay is already started');
     }
     if (this._stopping.signal.aborted) {
       this._stopping = new AbortController();
@@ -134,16 +134,16 @@ export class OutboxRelay {
   }
 
   /**
-   * Останавливает опрос и ждёт идущий проход: на выключении он доигрывает
-   * отметки. `deadlineMs` — потолок ожидания: худший проход длится до
-   * `deliveryTimeoutMs` на окно доставок, а grace-период пода — десятки секунд.
-   * По дедлайну идущие доставки прерываются, их события возвращаются в PENDING
-   * без траты попытки (иначе SIGKILL оставил бы их DISPATCHING до окна
-   * перехвата, и каждый деплой давал бы задержку и повторы), проход доигрывает
-   * отметки — но не дольше `marksTimeoutMs` (5 с по умолчанию): база,
-   * переставшая отвечать, иначе держала бы остановку без предела и пережила бы
-   * grace-период. По этому потолку `stop` возвращается, события ещё
-   * DISPATCHING вернёт перехват.
+   * Stops polling and waits for the running pass: on shutdown it finishes
+   * the marks. `deadlineMs` is the wait ceiling: the worst pass lasts up to
+   * `deliveryTimeoutMs` per delivery window, while the pod grace period is tens of seconds.
+   * At the deadline the running deliveries are interrupted, their events go back to PENDING
+   * without spending an attempt (otherwise SIGKILL would leave them DISPATCHING until the reclaim
+   * window, and every deploy would give a delay and repeats); the pass finishes
+   * the marks, but no longer than `marksTimeoutMs` (5 s by default): a database
+   * that stopped answering would otherwise hold the stop without a limit and outlive the
+   * grace period. At this ceiling `stop` returns; events still
+   * DISPATCHING come back through a reclaim.
    */
   public async stop(
     options: { readonly deadlineMs?: number; readonly marksTimeoutMs?: number } = {},
@@ -155,7 +155,7 @@ export class OutboxRelay {
     this._unsubscribe?.();
     this._unsubscribe = null;
     this._wakePending = false;
-    // Идущий проход «досуха» доигрывает текущий проход и следующего не начинает.
+    // The running "drain" pass finishes the current pass and does not start the next one.
     this._generation += 1;
     const running = this._draining ?? this._running;
     if (running === null) {
@@ -167,11 +167,11 @@ export class OutboxRelay {
       return;
     }
     if (!Number.isInteger(deadlineMs) || deadlineMs < 0 || deadlineMs > TIMER_MAX_DELAY_MS) {
-      throw new OutboxConfigError('deadlineMs', `ожидалось целое от 0 до ${TIMER_MAX_DELAY_MS}`);
+      throw new OutboxConfigError('deadlineMs', `expected an integer from 0 to ${TIMER_MAX_DELAY_MS}`);
     }
     const marksTimeoutMs = options.marksTimeoutMs ?? OutboxRelay._STOP_MARKS_TIMEOUT_MS;
     if (!Number.isInteger(marksTimeoutMs) || marksTimeoutMs < 0 || marksTimeoutMs > TIMER_MAX_DELAY_MS) {
-      throw new OutboxConfigError('marksTimeoutMs', `ожидалось целое от 0 до ${TIMER_MAX_DELAY_MS}`);
+      throw new OutboxConfigError('marksTimeoutMs', `expected an integer from 0 to ${TIMER_MAX_DELAY_MS}`);
     }
     const timers: NodeJS.Timeout[] = [];
     const after = (ms: number): Promise<'expired'> =>
@@ -186,8 +186,8 @@ export class OutboxRelay {
       this._stopping.abort(new OutboxRelayStoppingError(deadlineMs));
       if ((await Promise.race([done, after(marksTimeoutMs)])) === 'expired') {
         this._logger.warn(
-          `[outbox] остановка: отметки прохода не завершились за ${marksTimeoutMs} мс после дедлайна — ` +
-            'релей отпущен, события в DISPATCHING вернёт перехват',
+          `[outbox] stop: the pass marks did not finish within ${marksTimeoutMs} ms after the deadline; ` +
+            'relay released, events in DISPATCHING come back through a reclaim',
         );
       }
     } finally {
@@ -198,14 +198,14 @@ export class OutboxRelay {
   }
 
   /**
-   * Проходы подряд, пока захват приносит ПОЛНУЮ пачку, — «досуха». Один захват
-   * на тик ставил потолок `batchSize / pollIntervalMs` на реплику: 100
-   * событий/с при batch 200 и тике 2 с, тогда как та же база отдаёт десятки
-   * тысяч в секунду (замер в README, «Предел»). Неполная пачка — backlog
-   * разобран, ждём тика. Бюджет `drainBudgetMs` ограничивает серию: тик не
-   * держит релей бесконечно, остаток разберёт следующий; `0` — один проход на
-   * тик. `stop()` прерывает серию между проходами. Single-flight: тик во время
-   * идущей серии получает её итог.
+   * Passes in a row while the claim brings a FULL batch: a "drain". One claim
+   * per tick put a ceiling of `batchSize / pollIntervalMs` per replica: 100
+   * events/s with batch 200 and a 2 s tick, while the same database gives tens
+   * of thousands per second (measured in the README, "Guarantees & limits"). A partial batch means the backlog
+   * is drained, wait for the tick. The `drainBudgetMs` budget bounds the series: a tick does not
+   * hold the relay forever, the next one handles the rest; `0` means one pass per
+   * tick. `stop()` interrupts the series between passes. Single-flight: a tick during
+   * a running series gets its result.
    */
   public async drain(): Promise<OutboxDrainReport> {
     if (this._draining !== null) {
@@ -222,9 +222,9 @@ export class OutboxRelay {
   }
 
   /**
-   * Пробуждение: серия сразу; во время серии или одиночного прохода — ещё одна
-   * серия после них. Во время одиночного прохода серия сразу получила бы
-   * «пропущено» (single-flight) и закончилась бы, а пробуждение — потерялось.
+   * Wakeup: a series at once; during a series or a single pass, one more
+   * series after them. During a single pass a series would at once get
+   * "skipped" (single-flight) and end, and the wakeup would be lost.
    */
   private _wake(): void {
     if (this._timer === null) {
@@ -238,8 +238,8 @@ export class OutboxRelay {
   }
 
   /**
-   * Один проход. Single-flight: пока идёт предыдущий, новый не начинается —
-   * иначе события задваивались бы в полёте.
+   * One pass. Single-flight: while the previous one runs, a new one does not start;
+   * otherwise events would be doubled in flight.
    */
   public async runOnce(): Promise<OutboxPassReport> {
     if (this._running !== null) {
@@ -247,7 +247,7 @@ export class OutboxRelay {
     }
     this._running = this._pass().finally(() => {
       this._running = null;
-      // Пробуждение во время одиночного прохода (не серии): серия после него.
+      // A wakeup during a single pass (not a series): a series after it.
       if (this._wakePending && this._draining === null && this._timer !== null) {
         this._wakePending = false;
         void this.drain();
@@ -309,8 +309,8 @@ export class OutboxRelay {
       if (retired.length > 0) {
         report.dead += retired.length;
         this._logger.warn(
-          `[outbox] ${retired.length} событий ушли в DEAD без отметки доставки: попытки и срок исчерпаны ` +
-            `перехватами (типы: ${[...new Set(retired)].join(', ')})`,
+          `[outbox] ${retired.length} events went to DEAD without a delivery mark: attempts and lifetime were exhausted ` +
+            `by reclaims (types: ${[...new Set(retired)].join(', ')})`,
         );
       }
       const batch = await store.claimBatch(config.batchSize, this._clock(), this._pausedTypes());
@@ -338,8 +338,8 @@ export class OutboxRelay {
       const released: Array<{ message: OutboxMessage; reason: string }> = [];
       for (const [i, delivery] of deliveries.entries()) {
         const result = settled[i];
-        // `_deliver` не бросает; отказ здесь — дефект самой библиотеки, и он
-        // обязан стать повтором, а не доставкой.
+        // `_deliver` does not throw; a failure here is a defect of the library itself, and it
+        // must become a retry, not a delivery.
         const outcome: Outcome =
           result?.status === 'fulfilled'
             ? result.value
@@ -359,9 +359,9 @@ export class OutboxRelay {
       }
 
       const now = this._clock();
-      // Отметка успеха ПЕРВОЙ и каждая отметка изолирована: сбой одной (моргнула
-      // база) не отменяет остальные. Несостоявшаяся отметка оставляет событие
-      // DISPATCHING — его вернёт перехват.
+      // The success mark goes FIRST and each mark is isolated: a failure of one (the database
+      // blinked) does not cancel the others. A mark that did not happen leaves the event
+      // DISPATCHING; a reclaim brings it back.
       const marked = await this._isolated(report, OUTBOX_MARK_OPERATION.published, () =>
         store.markPublished(published, now),
       );
@@ -377,15 +377,15 @@ export class OutboxRelay {
         const [first] = rejected;
         if (first !== undefined) {
           this._logger.warn(
-            `[outbox] получатель отказал окончательно: ${rejected.length} событий REJECTED; ` +
-              `первое ${first.message.id} (${first.message.eventType}): ${first.reason}`,
+            `[outbox] receiver refused for good: ${rejected.length} events REJECTED; ` +
+              `first ${first.message.id} (${first.message.eventType}): ${first.reason}`,
           );
         }
       }
 
-      // Отсроченные и прерванные остановкой — одной инструкцией. Прерванные —
-      // в PENDING сразу (без паузы и без разброса) и без попытки: доставит
-      // следующий процесс, а не перехват через окно.
+      // Deferred ones and ones interrupted by the stop go in one statement. Interrupted ones go
+      // to PENDING at once (without a pause and without jitter) and without an attempt: the next
+      // process delivers them, not a reclaim through the window.
       if (deferred.length + released.length > 0) {
         const done = await this._isolated(report, OUTBOX_MARK_OPERATION.deferred, () =>
           store.markDeferredMany(
@@ -400,7 +400,7 @@ export class OutboxRelay {
       }
       if (released.length > 0) {
         this._logger.warn(
-          `[outbox] остановка по дедлайну: ${released.length} событий возвращены в PENDING без траты попытки`,
+          `[outbox] stop at the deadline: ${released.length} events returned to PENDING without spending an attempt`,
         );
       }
 
@@ -415,8 +415,8 @@ export class OutboxRelay {
           } else if (outcome === OUTBOX_FAIL_OUTCOME.dead && item !== undefined) {
             report.dead += 1;
             this._logger.error(
-              `[outbox] событие ${item.message.id} (${item.message.eventType}) ушло в DEAD после ` +
-                `${item.message.attempts + 1} попыток: ${item.reason}`,
+              `[outbox] event ${item.message.id} (${item.message.eventType}) went to DEAD after ` +
+                `${item.message.attempts + 1} attempts: ${item.reason}`,
             );
           }
         }
@@ -429,31 +429,31 @@ export class OutboxRelay {
 
       if (report.deferred > 0) {
         this._logger.warn(
-          `[outbox] получатель отказал backpressure: ${report.deferred}/${batch.length} отложены без траты ` +
-            `попытки, пауза ${config.backpressureDelayMs} мс (${[...deferrals.keys()].join(', ')})`,
+          `[outbox] receiver refused with backpressure: ${report.deferred}/${batch.length} deferred without spending ` +
+            `an attempt, pause ${config.backpressureDelayMs} ms (${[...deferrals.keys()].join(', ')})`,
         );
       }
       if (failed.length > 0) {
         const [first] = failed;
         this._logger.warn(
-          `[outbox] доставлено ${report.published}/${batch.length}; повтор с backoff — ${report.failed}, ` +
-            `DEAD — ${report.dead}; первый отказ ${first?.message.id} (${first?.message.eventType}): ${first?.reason}`,
+          `[outbox] delivered ${report.published}/${batch.length}; retry with backoff: ${report.failed}, ` +
+            `DEAD: ${report.dead}; first failure ${first?.message.id} (${first?.message.eventType}): ${first?.reason}`,
         );
       }
       if (report.stale > 0) {
         this._logger.warn(
-          `[outbox] ${report.stale} отметок не нашли строку в своём захвате: её перехватили (проход дольше ` +
-            `окна перехвата ${config.reclaimStuckAfterMs} мс?) или отметили раньше`,
+          `[outbox] ${report.stale} marks did not find the row in their claim: it was reclaimed (a pass longer than ` +
+            `the reclaim window of ${config.reclaimStuckAfterMs} ms?) or marked earlier`,
         );
       }
     } catch (error) {
-      this._logger.error(`[outbox] проход релея не удался: ${outboxErrorText(error)}`, error);
+      this._logger.error(`[outbox] relay pass failed: ${outboxErrorText(error)}`, error);
     }
     report.pausedTypes = this._pausedTypes();
     return report;
   }
 
-  /** Доставка запроса → исход. Не бросает. */
+  /** Delivering a request → outcome. Does not throw. */
   private async _deliver(delivery: OutboxDelivery, deferrals: Deferrals): Promise<Outcome> {
     const earlier = deferrals.get(delivery.eventType);
     if (earlier !== undefined) {
@@ -467,7 +467,7 @@ export class OutboxRelay {
       if (error instanceof OutboxRelayStoppingError) {
         return { verdict: OUTBOX_VERDICT.defer, reason, released: true };
       }
-      // Молчание получателя — не его приговор: потолок всегда повтор.
+      // The receiver's silence is not its verdict: the ceiling is always a retry.
       if (error instanceof OutboxDeliveryTimeoutError) {
         return { verdict: OUTBOX_VERDICT.retry, reason };
       }
@@ -477,7 +477,7 @@ export class OutboxRelay {
       } catch (classifyError) {
         verdict = OUTBOX_VERDICT.retry;
         this._logger.error(
-          `[outbox] классификатор отказа бросил: ${outboxErrorText(classifyError)}`,
+          `[outbox] the failure classifier threw: ${outboxErrorText(classifyError)}`,
           classifyError,
         );
       }
@@ -489,10 +489,10 @@ export class OutboxRelay {
   }
 
   /**
-   * Доставка с потолком, обёрнутая `around`. Исход — исход САМОЙ доставки:
-   * обёртка, проглотившая отказ, не превращает его в «доставлено», а не
-   * вызвавшая доставку — отказ. Повторный вызов доставки отклоняется без
-   * отправки: исход — первого вызова, а бросок обёртки — отказ, как всегда.
+   * Delivery with a ceiling, wrapped in `around`. The outcome is the outcome of the delivery ITSELF:
+   * a wrapper that swallowed a failure does not turn it into "delivered", and one that did not
+   * call the delivery is a failure. A repeated delivery call is rejected without
+   * sending: the outcome is the first call's, and a wrapper throw is a failure, as always.
    */
   private async _run(delivery: OutboxDelivery): Promise<void> {
     const deliver = (): Promise<void> =>
@@ -509,18 +509,18 @@ export class OutboxRelay {
     }
     let ran = false;
     let failure: { error: unknown } | null = null;
-    // Свой отказ второго вызова: обёртка, пробросившая именно его, не меняет
-    // исход — он у первого вызова.
+    // Our own failure of the second call: a wrapper that rethrew exactly it does not change
+    // the outcome, which belongs to the first call.
     const repeated = new Error(
-      'outbox: обёртка around обязана вызвать доставку ровно один раз; повтор отклонён',
+      'outbox: the around wrapper must call the delivery exactly once; the repeat was rejected',
     );
     try {
       await around(delivery, async () => {
-        // Второй вызов (повтор внутри обёртки) отправил бы получателю ту же
-        // доставку ещё раз в том же проходе: отказ обёртке, исход — первого.
+        // A second call (a retry inside the wrapper) would send the receiver the same
+        // delivery again in the same pass: a failure for the wrapper, the outcome is the first one's.
         if (ran) {
           this._logger.error(
-            `[outbox] обёртка around вызвала доставку повторно (${delivery.eventType}) — второй вызов отклонён`,
+            `[outbox] the around wrapper called the delivery again (${delivery.eventType}); the second call was rejected`,
           );
           throw repeated;
         }
@@ -541,7 +541,7 @@ export class OutboxRelay {
       throw (failure as { error: unknown }).error;
     }
     if (!ran) {
-      throw new Error('outbox: обёртка around не вызвала доставку');
+      throw new Error('outbox: the around wrapper did not call the delivery');
     }
   }
 
@@ -566,8 +566,8 @@ export class OutboxRelay {
         metrics?.delivered(message.eventType, OUTBOX_DELIVERY_RESULT.deferred);
         return;
       case OUTBOX_VERDICT.reject:
-        // Без опции статуса REJECTED нет: окончательный отказ — обычный повтор,
-        // событие дойдёт до DEAD и разбора, а не потеряется.
+        // Without the option there is no REJECTED status: a final refusal is an ordinary retry,
+        // the event reaches DEAD and triage instead of being lost.
         if (this._deps.store.config.rejected) {
           into.rejected.push({ message, reason: outcome.reason });
           metrics?.delivered(message.eventType, OUTBOX_DELIVERY_RESULT.rejected);
@@ -581,7 +581,7 @@ export class OutboxRelay {
     metrics?.delivered(message.eventType, OUTBOX_DELIVERY_RESULT.failed);
   }
 
-  /** Отметка с изоляцией отказа: `null` — отметка упала (событие вернёт перехват). */
+  /** A mark with failure isolation: `null` means the mark failed (a reclaim brings the event back). */
   private async _isolated<T>(
     report: { markErrors: number },
     operation: OutboxMarkOperation,
@@ -592,7 +592,7 @@ export class OutboxRelay {
     } catch (error) {
       report.markErrors += 1;
       this._logger.error(
-        `[outbox] отметка ${operation} не удалась (событие вернёт перехват): ${outboxErrorText(error)}`,
+        `[outbox] mark ${operation} failed (a reclaim brings the event back): ${outboxErrorText(error)}`,
         error,
       );
       return null;
@@ -606,7 +606,7 @@ export class OutboxRelay {
     }
   }
 
-  /** Типы, чья пауза ещё не кончилась; истёкшие паузы удаляются (карта не растёт). */
+  /** Types whose pause has not ended yet; expired pauses are removed (the map does not grow). */
   private _pausedTypes(): string[] {
     const now = this._clock().getTime();
     const paused: string[] = [];

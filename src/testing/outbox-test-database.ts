@@ -13,23 +13,23 @@ import type { OutboxMessage } from '../types/outbox-message.type';
 import type { OutboxStatus } from '../types/outbox-status.type';
 import { dropDatabase } from './drop-database';
 
-/** Адрес суперпользователя: `pnpm test` поднимает postgres:17 в docker. */
+/** The superuser URL: `pnpm test` starts postgres:17 in docker. */
 export const PG_TEST_URL = process.env.PG_TEST_URL;
 
-/** Без адреса набор пропускается, и jest-assert-no-skipped валит прогон. */
+/** Without a URL the suite is skipped, and jest-assert-no-skipped fails the run. */
 export const describeDb = PG_TEST_URL ? describe : describe.skip;
 
 /**
- * Отдельная база набора (воркеры jest не делят таблицы). Набор работает под
- * РОЛЬЮ ПРИЛОЖЕНИЯ — без суперправ, владельцем своей базы: суперпользователь
- * видит чужие сессии целиком, обходит права на ANALYZE и каталоги, и проверка
- * под ним была бы зелёной по неправильной причине. `adminUrl` — суперпользователь
- * той же базы, для фикстур, которым нужна чужая роль (держатель горизонта).
+ * A separate suite database (jest workers do not share tables). The suite runs under the
+ * APPLICATION ROLE, without superuser rights, as the owner of its database: a superuser
+ * sees other sessions entirely, bypasses rights for ANALYZE and catalogs, and a check
+ * under it would be green for the wrong reason. `adminUrl` is the superuser
+ * of the same database, for fixtures that need another role (a horizon holder).
  */
 export interface TestDatabase {
   readonly url: string;
   readonly adminUrl: string;
-  /** Роль приложения, под которой работает `pool`. */
+  /** The application role `pool` runs under. */
   readonly role: string;
   readonly pool: Pool;
   readonly db: NodePgDatabase;
@@ -53,12 +53,12 @@ export const createTestDatabase = async (): Promise<TestDatabase> => {
   url.username = role;
   url.password = 'app';
   const pool = new Pool({ connectionString: url.toString(), max: 10 });
-  // Контроль фикстуры: набор действительно не под суперпользователем.
+  // Fixture control: the suite really is not under a superuser.
   const { rows } = await pool.query<{ superuser: boolean }>(
     'SELECT rolsuper AS superuser FROM pg_roles WHERE rolname = current_user',
   );
   if (rows[0]?.superuser !== false) {
-    throw new Error('тестовая роль оказалась суперпользователем: проверки прав ничего не доказали бы');
+    throw new Error('the test role turned out to be a superuser: rights checks would prove nothing');
   }
   return {
     url: url.toString(),
@@ -78,9 +78,9 @@ export const createTestDatabase = async (): Promise<TestDatabase> => {
 };
 
 /**
- * Таблица outbox и счётчик INSERT-ИНСТРУКЦИЙ (не строк): батчинг виден только
- * так — 505 строк одной инструкцией тоже вставились бы. Триггер уровня
- * инструкции откатывается вместе со вставкой.
+ * The outbox table and a counter of INSERT STATEMENTS (not rows): batching is visible only
+ * this way, since 505 rows would also be inserted by one statement. A statement-level
+ * trigger is rolled back together with the insert.
  */
 export const createOutboxTable = async (
   pool: Pool,
@@ -105,7 +105,7 @@ export const createOutboxTable = async (
   `);
 };
 
-/** Строка таблицы, прочитанная драйвером pg (naive-время — местное). */
+/** A table row read by the pg driver (naive time is local). */
 export interface Row {
   id: string;
   aggregate_type: string;
@@ -121,11 +121,11 @@ export interface Row {
   published_at: Date | null;
   last_error: string | null;
   created_at: Date;
-  /** Только у таблиц с опцией `headers`. */
+  /** Only for tables with the `headers` option. */
   headers?: Record<string, string> | null;
 }
 
-/** Строка фикстуры; метка — `aggregate_id`. */
+/** A fixture row; the label is `aggregate_id`. */
 export interface Seed {
   label: string;
   status: OutboxStatus;
@@ -176,12 +176,12 @@ export const readRows = async (pool: Pool, table: string): Promise<Map<string, R
 export const rowOf = (rows: Map<string, Row>, label: string): Row => {
   const row = rows.get(label);
   if (row === undefined) {
-    throw new Error(`фикстура ${label} не найдена`);
+    throw new Error(`fixture ${label} not found`);
   }
   return row;
 };
 
-/** Строка → событие, каким его обязано отдать хранилище. */
+/** A row → the event as the store must return it. */
 export const messageOf = (row: Row): OutboxMessage => ({
   id: row.id,
   aggregateType: row.aggregate_type,
@@ -214,8 +214,8 @@ export const pause = (ms: number): Promise<void> =>
   });
 
 /**
- * Ждёт, пока `count` запросов с `fragment` встанут в ожидание блокировки.
- * Опрос базы, а не таймер: проверка начинается, когда гонка УЖЕ выстроена.
+ * Waits until `count` queries with `fragment` are waiting for a lock.
+ * Polling the database, not a timer: the check starts when the race is ALREADY set up.
  */
 export const waitForLockWaiters = async (pool: Pool, fragment: string, count: number): Promise<void> => {
   for (let attempt = 0; attempt < 400; attempt += 1) {
@@ -229,10 +229,10 @@ export const waitForLockWaiters = async (pool: Pool, fragment: string, count: nu
     }
     await pause(25);
   }
-  throw new Error(`не дождались ${count} запросов «${fragment}» в ожидании блокировки`);
+  throw new Error(`gave up waiting for ${count} queries "${fragment}" waiting for a lock`);
 };
 
-/** Отдельное соединение с открытой транзакцией. */
+/** A separate connection with an open transaction. */
 export const openTransaction = async (url: string): Promise<Client> => {
   const client = new Client({ connectionString: url });
   await client.connect();
@@ -246,9 +246,9 @@ export const closeTransaction = async (client: Client): Promise<void> => {
 };
 
 /**
- * Исполнитель-шпион: пишет текст каждого запроса и может вмешаться после ответа.
- * `rollback` переносится, только если он есть у обёрнутого: шпион над
- * транзакцией — транзакция, над базой — нет.
+ * A spy executor: records the text of each query and can interfere after the answer.
+ * `rollback` is carried over only if the wrapped one has it: a spy over a
+ * transaction is a transaction, over a database it is not.
  */
 export const spyExecutor = <T extends OutboxExecutor>(
   inner: T,
@@ -265,7 +265,7 @@ export const spyExecutor = <T extends OutboxExecutor>(
         ? { rollback: () => (inner as unknown as { rollback(): never }).rollback() }
         : {}),
       execute: async (query: Parameters<OutboxExecutor['execute']>[0]) => {
-        // Строку исполнители принимают как есть (pgExecutor, drizzle) — шпион тоже.
+        // Executors accept a string as is (pgExecutor, drizzle), and so does the spy.
         const compiled =
           typeof query === 'string' ? { sql: query, params: [] } : dialect.sqlToQuery(query as SQL);
         texts.push(compiled.sql);
@@ -278,11 +278,11 @@ export const spyExecutor = <T extends OutboxExecutor>(
   };
 };
 
-/** Отказ промиса → сам отказ; успех — ошибка проверки. */
+/** A promise rejection → the rejection itself; success is a check error. */
 export const rejectionOf = async (work: Promise<unknown>): Promise<unknown> =>
   work.then(
     () => {
-      throw new Error('ожидался отказ');
+      throw new Error('expected a rejection');
     },
     (error: unknown) => error,
   );

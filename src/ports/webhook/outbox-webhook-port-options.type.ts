@@ -1,16 +1,16 @@
 import type { OutboxDelivery } from '../../types/outbox-delivery.type';
 import type { OutboxWebhookFetch } from './outbox-webhook-fetch.type';
 
-/** Настройки порта доставки HTTP-вебхуком. */
+/** Settings of the HTTP webhook delivery port. */
 export interface OutboxWebhookPortOptions {
-  /** `fetch` вызывающего — с его агентом, прокси и защитой адресов. */
+  /** The caller's `fetch`, with its agent, proxy and address protection. */
   readonly fetch: OutboxWebhookFetch;
-  /** Адрес — один или свой на запрос. */
+  /** The URL: one, or one per request. */
   readonly url: string | ((delivery: OutboxDelivery) => string);
-  /** Свои заголовки запроса (подпись, авторизация). */
+  /** Custom request headers (a signature, authorization). */
   readonly headers?: (delivery: OutboxDelivery, body: string) => Record<string, string>;
-  /** Тело; по умолчанию — id, тип, агрегат и payload. */
+  /** Body; by default id, type, aggregate and payload. */
   readonly body?: (delivery: OutboxDelivery) => unknown;
-  /** 409 — «уже есть», цель достигнута. По умолчанию — окончательный отказ. */
+  /** 409 means "already exists", the goal is reached. By default, a final refusal. */
   readonly conflictIsDelivered?: boolean;
 }

@@ -1,6 +1,6 @@
 /**
- * Результат запроса — форма `QueryResult` драйвера pg (её отдаёт `execute`
- * базы и транзакции drizzle над node-postgres).
+ * A query result in the `QueryResult` shape of the pg driver (returned by `execute`
+ * of drizzle databases and transactions over node-postgres).
  */
 export interface OutboxQueryResult {
   readonly rows: readonly unknown[];
@@ -9,14 +9,14 @@ export interface OutboxQueryResult {
 }
 
 /**
- * Кто выполняет запросы: база drizzle над пулом (`drizzle(pool)`) для релея и
- * обслуживания, транзакция вызывающего — для `enqueue`.
+ * Who runs the queries: a drizzle database over a pool (`drizzle(pool)`) for the relay and
+ * maintenance, the caller's transaction for `enqueue`.
  *
- * Описан СТРУКТУРНО и с параметром шире `SQL`: класс `SQL` drizzle несёт
- * private-поля, и TypeScript сравнивает такие классы по идентичности файла —
- * при двух копиях drizzle-orm (монорепозиторий, ts-jest через симлинки pnpm)
- * база проекта перестала бы подходить к параметру пакета. Метод, а не поле, —
- * ради бивариантности параметра.
+ * Described STRUCTURALLY and with a parameter wider than `SQL`: the drizzle `SQL` class carries
+ * private fields, and TypeScript compares such classes by file identity:
+ * with two copies of drizzle-orm (a monorepo, ts-jest through pnpm symlinks)
+ * the project's database would stop fitting the package parameter. A method, not a field,
+ * for the sake of parameter bivariance.
  */
 export interface OutboxExecutor {
   execute(query: string | { getSQL(): unknown }): PromiseLike<OutboxQueryResult>;

@@ -1,14 +1,14 @@
 import type { OutboxDelivery } from '../../types/outbox-delivery.type';
 import type { OutboxBullmqQueue } from './outbox-bullmq-queue.type';
 
-/** Настройки порта доставки в BullMQ. */
+/** Settings of the BullMQ delivery port. */
 export interface OutboxBullmqPortOptions {
-  /** Очередь — одна или своя на тип события. */
+  /** The queue: one, or one per event type. */
   readonly queue: OutboxBullmqQueue | ((delivery: OutboxDelivery) => OutboxBullmqQueue);
-  /** Имя задачи; по умолчанию — тип события. */
+  /** Job name; by default, the event type. */
   readonly jobName?: (delivery: OutboxDelivery) => string;
-  /** Данные задачи; по умолчанию — id, тип, агрегат, payload и заголовки. */
+  /** Job data; by default id, type, aggregate, payload and headers. */
   readonly data?: (delivery: OutboxDelivery) => unknown;
-  /** Опции задачи (attempts, backoff, removeOnComplete…); `jobId` ставит порт. */
+  /** Job options (attempts, backoff, removeOnComplete…); the port sets `jobId`. */
   readonly jobOptions?: (delivery: OutboxDelivery) => Record<string, unknown>;
 }

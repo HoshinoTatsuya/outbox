@@ -2,13 +2,13 @@ import { isErrorShaped } from './is-error-shaped';
 import { outboxValueText } from './outbox-value-text';
 
 /**
- * Текст отказа для журнала и `last_error`: `message` ошибки, без него — имя;
- * строка — как есть; прочее значение (ответ RPC-клиента, объект с кодом) —
- * JSON: `String(объект)` дал бы «[object Object]», и причина отказа терялась
- * бы вместе со статусом, по которому её потом разбирают. Не сериализуемое
- * (цикл, BigInt) — строкой, а то, что не приводится и к строке (объект без
- * прототипа, бросающий Proxy), — тегом или константой. Не бросает: текст
- * строится внутри обработки отказа.
+ * Failure text for the log and `last_error`: the error `message`, without it the name;
+ * a string as is; any other value (an RPC client answer, an object with a code) as
+ * JSON: `String(object)` would give "[object Object]", and the failure reason would be lost
+ * together with the status it is later triaged by. What cannot be serialised
+ * (a cycle, BigInt) goes as a string, and what cannot even be turned into a string (an object without a
+ * prototype, a throwing Proxy) as a tag or a constant. Does not throw: the text
+ * is built inside failure handling.
  */
 export const outboxErrorText = (error: unknown): string => {
   try {
@@ -29,12 +29,12 @@ export const outboxErrorText = (error: unknown): string => {
           return json;
         }
       } catch {
-        // Цикл, BigInt, бросающий toJSON — ниже, строкой.
+        // A cycle, BigInt, a throwing toJSON: below, as a string.
       }
     }
     return outboxValueText(error);
   } catch {
-    // Proxy, бросающий на проверке формы или чтении полей.
-    return '[значение не приводится к строке]';
+    // A Proxy that throws on the shape check or on reading fields.
+    return '[value cannot be converted to a string]';
   }
 };

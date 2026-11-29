@@ -5,11 +5,11 @@ import type { OutboxExecutor } from '../../types/outbox-executor.type';
 import type { OutboxPgQueryable } from './outbox-pg-queryable.type';
 
 /**
- * Исполнитель хранилища поверх pg без drizzle у потребителя: запрос
- * собирается тем же построителем SQL (drizzle-orm — зависимость пакета, а не
- * ORM сервиса) и уходит в `query(text, values)`. Время pg разбирает сам —
- * хранилище принимает и Date, и строки, — поэтому обе формы таблицы работают
- * так же, как через drizzle.
+ * A store executor on top of pg without drizzle on the consumer side: the query
+ * is built by the same SQL builder (drizzle-orm is a dependency of the package, not
+ * the service's ORM) and goes to `query(text, values)`. pg parses time itself,
+ * and the store accepts both Date and strings, so both table forms work
+ * the same as through drizzle.
  */
 export const pgExecutor = (queryable: OutboxPgQueryable): OutboxExecutor => {
   const dialect = new PgDialect();

@@ -1,9 +1,9 @@
 import type { SQL } from 'drizzle-orm';
 
-/** Что нужно запросу захвата, кроме настроек. */
+/** What the claim query needs besides the settings. */
 export interface OutboxClaimQueryInput {
   readonly table: SQL;
-  /** Колонки ответа с псевдонимом `t`. */
+  /** Answer columns with the `t` alias. */
   readonly returning: SQL;
   readonly now: Date;
   readonly stuckBefore: Date;

@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm';
 
 /**
- * Колонки события в ответах — явным списком, а не `*`: чужая колонка таблицы
- * ответ не меняет. `claimed` — те же колонки с псевдонимом таблицы, для
- * RETURNING рядом с FROM.
+ * Event columns in answers as an explicit list, not `*`: a foreign table column
+ * does not change the answer. `claimed` is the same columns with the table alias, for
+ * RETURNING next to FROM.
  */
 export const OUTBOX_COLUMNS = {
   list: sql.raw(

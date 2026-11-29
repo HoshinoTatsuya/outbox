@@ -3,14 +3,14 @@ import type { OutboxLogger } from '../types/outbox-logger.type';
 import type { OutboxMetrics } from '../types/outbox-metrics.type';
 
 /**
- * Порт метрик, чей бросок не меняет судьбу события. Адаптер prom-client бросает
- * на незарегистрированной метке; вызов внутри прохода оборвал бы его до
- * отметок — пачка ушла бы получателю повторно через окно перехвата, и так по
- * кругу (livelock), а в обслуживании, вызванном из таймера, — уронил бы процесс.
- * Отказ каждого метода печатается один раз: метрика, сломанная на каждом
- * вызове, иначе утопила бы журнал. Текст отказа — `outboxErrorText`, который
- * не бросает: бросок НЕ ошибки (`Object.create(null)`) иначе вылетал бы из
- * самой обёртки.
+ * A metrics port whose throw does not change the fate of an event. The prom-client adapter throws
+ * on an unregistered label; a call inside a pass would cut it off before the
+ * marks, and the batch would go to the receiver again through the reclaim window, and so
+ * on in a loop (livelock); in maintenance called from a timer it would crash the process.
+ * The failure of each method is printed once: a metric broken on every
+ * call would otherwise drown the log. The failure text is `outboxErrorText`, which
+ * does not throw: a throw of a NON-error (`Object.create(null)`) would otherwise escape from
+ * the wrapper itself.
  */
 export function safeOutboxMetrics(
   metrics: OutboxMetrics | undefined,
@@ -29,14 +29,14 @@ export function safeOutboxMetrics(
         if (!reported.has(name)) {
           reported.add(name);
           logger.warn(
-            `[outbox] метрика ${name} бросила: ${outboxErrorText(error)} — ` +
-              'доставка не меняется; следующие отказы этой метрики не печатаются',
+            `[outbox] metric ${name} threw: ${outboxErrorText(error)}; ` +
+              'delivery is not affected; further failures of this metric are not printed',
           );
         }
       }
     };
   const { coalesced, staleMarks, pruned, horizon } = metrics;
-  // bind сохраняет сигнатуры, а вызов через ...args — число аргументов.
+  // bind keeps the signatures, while a call through ...args keeps the argument count.
   return {
     delivered: guard('delivered', metrics.delivered.bind(metrics)),
     backlog: guard('backlog', metrics.backlog.bind(metrics)),

@@ -1,23 +1,23 @@
 /**
- * Снимок backlog'а. «Ждёт с» — момент, с которого событие доставляемо: у ни
- * разу не отправленного — `next_attempt_at` (окно слияния ждёт НАМЕРЕННО и
- * отставанием не считается), у отправлявшегося (попытка или отказ
- * backpressure) — `created_at` (иначе backoff и пауза сдвигали бы отсчёт вперёд,
- * и лежащий получатель выглядел бы свежей очередью).
+ * A backlog snapshot. "Waiting since" is the moment from which the event is deliverable: for one never
+ * sent, `next_attempt_at` (a coalescing window waits ON PURPOSE and
+ * does not count as lag), for one already sent (an attempt or a backpressure
+ * refusal), `created_at` (otherwise backoff and the pause would move the count forward,
+ * and a dead receiver would look like a fresh queue).
  */
 export interface OutboxBacklogStats {
   readonly pending: number;
   readonly dead: number;
-  /** Захвачено и ещё не отмечено. */
+  /** Claimed and not marked yet. */
   readonly dispatching: number;
-  /** С какого момента ждёт старейшее PENDING; null — PENDING нет. */
+  /** Since when the oldest PENDING has been waiting; null means no PENDING. */
   readonly oldestPendingAt: Date | null;
-  /** То же по группам типов (`backlogStats(groups)`); у группы без PENDING — null. */
+  /** The same per type group (`backlogStats(groups)`); a group without PENDING has null. */
   readonly oldestPendingAtByGroup: Readonly<Record<string, Date | null>>;
   /**
-   * Число PENDING по группам типов (`backlogStats(groups)` заполняет всегда).
-   * Необязательно для снимков, собранных вручную: без него уведомление о
-   * застое несёт `groupPending: null`.
+   * The PENDING count per type group (`backlogStats(groups)` always fills it).
+   * Optional for snapshots assembled by hand: without it a stall
+   * notice carries `groupPending: null`.
    */
   readonly pendingByGroup?: Readonly<Record<string, number>>;
 }

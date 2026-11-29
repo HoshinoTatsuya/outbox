@@ -31,7 +31,7 @@ const QUIET_MS = 10 * 60_000;
 const MAX_DELAY_MS = 60 * 60_000;
 const LOCK_NAMESPACE = 0x0b0c_0001;
 
-/** Объединение списков без дублей: первыми — уже собранные. */
+/** Merging lists without duplicates: the ones already collected go first. */
 const mergeLinks: OutboxCoalescingRule['merge'] = (target, source) => {
   const links = (payload: unknown): string[] => (payload as { links: string[] }).links;
   return { links: [...new Set([...links(target), ...links(source)])] };
@@ -47,10 +47,10 @@ const message = (key: string, links: string[], eventType: string = MERGED): NewO
 });
 
 /**
- * Слияние событий одного ключа при записи (опция `coalescing`): окно в базе,
- * advisory-блокировка ключа на транзакцию, guard по числу изменённых строк.
+ * Coalescing events of one key on write (the `coalescing` option): a window in the database,
+ * an advisory lock on the key per transaction, a guard on the number of changed rows.
  */
-describeDb('OutboxStore: слияние событий одного ключа', () => {
+describeDb('OutboxStore: coalescing events of one key', () => {
   let database: TestDatabase;
   let store: OutboxStore;
   const coalesced = jest.fn<void, Parameters<NonNullable<OutboxMetrics['coalesced']>>>();
@@ -93,7 +93,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     coalesced.mockClear();
   });
 
-  it('события одного ключа в РАЗНЫХ транзакциях → одна строка со всеми данными; срок — quietMs после последнего слияния', async () => {
+  it('events of one key in DIFFERENT transactions → one row with all the data; the time is quietMs after the last merge', async () => {
     const first = await enqueue([message('k', ['a'])], NOW);
     const second = await enqueue([message('k', ['b', 'a'])], at(60_000));
 
@@ -113,7 +113,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     expect(coalesced.mock.calls).toEqual([[OUTBOX_COALESCING_STAGE.enqueue, 1]]);
   });
 
-  it('несколько событий ключа в ОДНОМ вызове → одна строка и одна блокировка', async () => {
+  it('several events of a key in ONE call → one row and one lock', async () => {
     let result: unknown;
     let locks = -1;
 
@@ -128,7 +128,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     expect(locks).toBe(1);
   });
 
-  it('срок не дальше maxDelayMs от создания окна и никогда не назад', async () => {
+  it('the time is no further than maxDelayMs from the window creation and never backwards', async () => {
     await put(
       window('capped', { createdAt: at(-MAX_DELAY_MS + 60_000), nextAttemptAt: at(30_000) }),
       window('ahead', { createdAt: at(-60_000), nextAttemptAt: at(QUIET_MS + 120_000) }),
@@ -143,7 +143,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     }).toEqual({ capped: at(60_000), ahead: at(QUIET_MS + 120_000) });
   });
 
-  it('окно, в которое нельзя сливать, — созревшее, отправлявшееся, отложенное, захваченное — не трогается: открывается новое', async () => {
+  it('a window that must not be merged into (ripe, already sent, deferred, claimed) is not touched: a new one is opened', async () => {
     await put(
       window('matured', { nextAttemptAt: NOW }),
       window('retried', { attempts: 1 }),
@@ -172,7 +172,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     expect(new Map(old.map((row) => [row.aggregate_id, row]))).toEqual(before);
   });
 
-  it('окно на повторе и свежее окно того же ключа: новое событие вливается в свежее', async () => {
+  it('a window on retry and a fresh window of the same key: a new event merges into the fresh one', async () => {
     await put(window('k', { attempts: 2, createdAt: at(-120_000) }), {
       ...window('k'),
       label: 'k',
@@ -190,7 +190,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     ]);
   });
 
-  it('разные ключи и типы без правила не сливаются; тип без правила — без окна (срок — сейчас)', async () => {
+  it('different keys and types without a rule are not merged; a type without a rule has no window (the time is now)', async () => {
     await enqueue([
       message('k1', ['a']),
       message('k2', ['b']),
@@ -209,7 +209,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     ]);
   });
 
-  it('claimBatch не выдаёт событие до конца окна, после — одно со всеми данными', async () => {
+  it('claimBatch does not hand out the event until the window ends, after that one event with all the data', async () => {
     await enqueue([message('k', ['a'])], NOW);
     await enqueue([message('k', ['b'])], at(1_000));
 
@@ -222,14 +222,14 @@ describeDb('OutboxStore: слияние событий одного ключа',
     });
   });
 
-  it('guard по числу изменённых строк: окно увели между SELECT и UPDATE → новое окно, увезённое не тронуто', async () => {
+  it('guard on the number of changed rows: the window was taken away between SELECT and UPDATE → a new window, the taken one is untouched', async () => {
     await put(window('k'));
     const before = rowOf(await read(), 'k');
 
     await database.db.transaction(async (tx) => {
       const spied = spyExecutor(tx, async (text) => {
         if (text.trimStart().startsWith('SELECT') && text.includes('last_error IS NULL')) {
-          // «Релей» другой сессии забрал окно, пока наша транзакция между SELECT и UPDATE.
+          // A "relay" in another session took the window while our transaction was between SELECT and UPDATE.
           await pool().query(
             `UPDATE ${TABLE} SET status = 'dispatching', claimed_at = $1, claimed_by = 'relay' WHERE id = $2`,
             [NOW, before.id],
@@ -237,7 +237,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
         }
       });
       await storeOn(spied.executor).enqueue(spied.executor, [message('k', ['n'])], NOW);
-      // Guard действительно сработал: UPDATE слияния был, но строку не нашёл.
+      // The guard really fired: the merge UPDATE happened but did not find the row.
       expect(spied.texts.some((text) => text.trimStart().startsWith('UPDATE'))).toBe(true);
     });
 
@@ -250,7 +250,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     ]);
   });
 
-  it('блокировка ключа — настоящая advisory-блокировка транзакции: держится до COMMIT и снимается с ним', async () => {
+  it('the key lock is a real transaction advisory lock: held until COMMIT and released with it', async () => {
     const held = async (): Promise<number> => {
       const { rows } = await pool().query<{ n: number }>(
         `SELECT count(*)::int AS n FROM pg_locks
@@ -270,11 +270,11 @@ describeDb('OutboxStore: слияние событий одного ключа',
   });
 
   /**
-   * Переход с собственной реализации: ключ блокировки обязан совпасть с прежним
-   * (`тип|агрегат`), иначе на время выкатки старые и новые поды берут разные
-   * блокировки одного ключа и открывают два окна.
+   * Moving from an own implementation: the lock key must match the previous one
+   * (`type|aggregate`), otherwise during the rollout old and new pods take different
+   * locks for one key and open two windows.
    */
-  it('keySeparator: блокировка берётся по ключу с заданным разделителем, а не по умолчанию', async () => {
+  it('keySeparator: the lock is taken by the key with the given separator, not the default one', async () => {
     const piped = new OutboxStore(
       database.db,
       {
@@ -301,10 +301,10 @@ describeDb('OutboxStore: слияние событий одного ключа',
     expect(seen).toEqual({ piped: 1, nul: 0 });
   });
 
-  it('ПАРАЛЛЕЛЬНЫЕ транзакции одного ключа: вторая ждёт первую и вливается в её окно; разные ключи не ждут', async () => {
+  it('PARALLEL transactions of one key: the second waits for the first and merges into its window; different keys do not wait', async () => {
     const holder = await openTransaction(database.url);
     try {
-      // Первая транзакция держит блокировку ключа k (как держала бы enqueue до COMMIT).
+      // The first transaction holds the lock on key k (as enqueue would hold it until COMMIT).
       await holder.query('SELECT pg_advisory_xact_lock($1::int4, $2::int4)', [
         LOCK_NAMESPACE,
         coalescingLockId(coalescingKey(MERGED, 'k')),
@@ -331,7 +331,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     expect(rows).toEqual([{ payload: { links: ['first', 'second'] } }]);
   });
 
-  it('слияние N ключей — константа раундтрипов: окна ищутся пачками по insertBatchSize ключей, слияния — одним UPDATE', async () => {
+  it('coalescing N keys is a constant number of round trips: windows are looked up in batches of insertBatchSize keys, merges with one UPDATE', async () => {
     await put(...['k1', 'k2', 'k3', 'k4', 'k5'].map((key) => window(key)));
     const narrow = new OutboxStore(
       database.db,
@@ -356,7 +356,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
       params = spied.params;
       return outcome;
     });
-    // Поиск окон — пачками ключей: в каждом запросе не больше insertBatchSize пар.
+    // Window lookup in batches of keys: each query has at most insertBatchSize pairs.
     const windowKeys = texts.flatMap((text, i) =>
       text.includes('last_error IS NULL') && text.trimStart().startsWith('SELECT')
         ? [((params[i] ?? []).find((param) => Array.isArray(param)) as unknown[] | undefined)?.length ?? -1]
@@ -366,13 +366,13 @@ describeDb('OutboxStore: слияние событий одного ключа',
 
     const kinds = texts.map((text) => text.trimStart().split(/\s/)[0]);
     expect(result).toEqual({ inserted: 0, merged: 5, duplicates: 0 });
-    // Блокировки — 1, поиск окон — ⌈5 / 2⌉ = 3, слияние — 1 UPDATE, вставок нет.
+    // Locks: 1, window lookup: ⌈5 / 2⌉ = 3, merge: 1 UPDATE, no inserts.
     expect(kinds).toEqual(['SELECT', 'SELECT', 'SELECT', 'SELECT', 'UPDATE']);
     expect(texts.filter((text) => text.includes('pg_advisory_xact_lock'))).toHaveLength(1);
     expect(rowOf(await read(), 'k3').payload).toEqual({ links: ['old', 'n'] });
   });
 
-  it('блокировки — ОДНИМ запросом, по возрастанию id блокировки: встречные транзакции не сцепятся', async () => {
+  it('locks in ONE query, in ascending lock id order: opposing transactions do not deadlock', async () => {
     const texts: unknown[][] = [];
 
     await database.db.transaction(async (tx) => {
@@ -389,7 +389,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
       });
     });
 
-    // Порядок — по числу id блокировки, а не по строке ключа: у этих ключей они не совпадают.
+    // The order is by the lock id number, not by the key string: for these keys they do not match.
     const ids = ['a', 'm', 'z'].map((key) => coalescingLockId(coalescingKey(MERGED, key)));
     const byNumber = [...ids].sort((a, b) => a - b);
     expect(byNumber).not.toEqual(
@@ -401,7 +401,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     expect(texts).toEqual([[LOCK_NAMESPACE, byNumber]]);
   });
 
-  it('свой keySeparator внутри полей: ключи (a, «b:c») и («a:b», c) — два окна, событие не теряется', async () => {
+  it('a custom keySeparator inside the fields: the keys (a, "b:c") and ("a:b", c) give two windows, no event is lost', async () => {
     const colon = new OutboxStore(
       database.db,
       {
@@ -432,7 +432,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     });
   });
 
-  it('maxAttempts окна — наибольший в группе: в одном вызове и при слиянии в открытое окно', async () => {
+  it('the maxAttempts of a window is the largest in the group: in one call and when merging into an open window', async () => {
     await put(window('open', { maxAttempts: 3 }));
 
     await enqueue([
@@ -451,7 +451,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     ]);
   });
 
-  it('слитый payload больше потолка — RangeError ДО первого запроса, обычное событие того же вызова не записано', async () => {
+  it('a merged payload larger than the ceiling gives a RangeError BEFORE the first query, an ordinary event of the same call is not written', async () => {
     const small = new OutboxStore(
       database.db,
       {
@@ -486,7 +486,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     });
   });
 
-  it('слияние, которое бросает, — отказ ДО первого запроса', async () => {
+  it('a merge that throws is a refusal BEFORE the first query', async () => {
     const throwing = new OutboxStore(
       database.db,
       {
@@ -497,7 +497,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
             [MERGED]: {
               ...RULE,
               merge: () => {
-                throw new Error('merge отказал');
+                throw new Error('merge failed');
               },
             },
           },
@@ -523,12 +523,12 @@ describeDb('OutboxStore: слияние событий одного ключа',
       );
 
     expect({ message: (failure as Error | null)?.message, texts }).toEqual({
-      message: 'merge отказал',
+      message: 'merge failed',
       texts: [],
     });
   });
 
-  it('слияние с ОТКРЫТЫМ окном дало payload больше потолка — отказ до любой записи вызова (ни INSERT, ни UPDATE)', async () => {
+  it('merging with an OPEN window gave a payload larger than the ceiling: a refusal before any write of the call (neither INSERT nor UPDATE)', async () => {
     await put(window('k', { payload: { links: ['o'.repeat(60)] } }));
     const small = new OutboxStore(
       database.db,
@@ -559,7 +559,7 @@ describeDb('OutboxStore: слияние событий одного ключа',
     expect({
       name: (failure as Error | null)?.name,
       writes: texts.filter((text) => /^\s*(INSERT|UPDATE)/i.test(text)).length,
-      // Контроль фикстуры: до отказа дошли блокировка и поиск окна.
+      // Fixture control: the lock and the window lookup ran before the refusal.
       reads: texts.length,
     }).toEqual({ name: 'RangeError', writes: 0, reads: 2 });
   });

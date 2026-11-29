@@ -4,11 +4,11 @@ import { OutboxDeliveryRejectedError } from '../errors/outbox-delivery-rejected.
 import type { OutboxVerdict } from '../types/outbox-verdict.type';
 
 /**
- * Вердикт по умолчанию: отсрочка и окончательный отказ — по классу ошибки
- * доставки, всё прочее — повтор. «Не смогли определить» — повтор, а не
- * доставлено: потеря события хуже лишней попытки. Класс — по метке
- * (`OutboxDeliveryDeferredError.is`), а не `instanceof`: порт доставки может
- * бросить отказ из другой копии пакета.
+ * The default verdict: deferral and final refusal by the delivery error class,
+ * everything else is a retry. "Could not determine" is a retry, not
+ * delivered: losing an event is worse than an extra attempt. The class is recognised by the mark
+ * (`OutboxDeliveryDeferredError.is`), not `instanceof`: a delivery port may
+ * throw a refusal from another copy of the package.
  */
 export const defaultOutboxClassifier = (error: unknown): OutboxVerdict => {
   if (OutboxDeliveryDeferredError.is(error)) {

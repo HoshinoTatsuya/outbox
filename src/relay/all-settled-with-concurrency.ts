@@ -1,9 +1,9 @@
 /**
- * `Promise.allSettled` со скользящим окном параллелизма: в полёте ровно
- * `limit` задач, место освобождается сразу по завершении любой. Чанки
- * (`slice` + `allSettled` в цикле) ждали бы самый медленный запрос чанка: 24
- * ответа за 10 мс и один таймаут на 9 с замораживали следующий чанк на 9 с.
- * Результаты — в порядке исходного массива.
+ * `Promise.allSettled` with a sliding concurrency window: exactly `limit` tasks
+ * are in flight, a slot frees as soon as any of them finishes. Chunks
+ * (`slice` + `allSettled` in a loop) would wait for the slowest request of a chunk: 24
+ * answers in 10 ms and one 9 s timeout froze the next chunk for 9 s.
+ * Results are in the order of the source array.
  */
 export const allSettledWithConcurrency = async <T, R>(
   items: readonly T[],
@@ -14,8 +14,8 @@ export const allSettledWithConcurrency = async <T, R>(
     return [];
   }
   const results: PromiseSettledResult<R>[] = new Array(items.length);
-  // Общий курсор — итератор: каждый воркер берёт следующий элемент тем же
-  // синхронным шагом, без счётчика индексов.
+  // The shared cursor is an iterator: each worker takes the next element in the same
+  // synchronous step, without an index counter.
   const pending = items.entries();
   const worker = async (): Promise<void> => {
     for (const [index, item] of pending) {

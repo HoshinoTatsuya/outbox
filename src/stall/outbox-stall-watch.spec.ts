@@ -22,7 +22,7 @@ const stats = (byGroup: Record<string, number | null>, dead = 0, pending = 5): O
   ),
 });
 
-describe('OutboxStallWatch: один сигнал на эпизод', () => {
+describe('OutboxStallWatch: one signal per episode', () => {
   let sent: OutboxStallNotice[];
   let logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock };
   const watchOf = (notify?: (notice: OutboxStallNotice) => Promise<unknown>, sendTimeoutMs = 1_000) =>
@@ -46,7 +46,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
   });
 
-  it('ниже порога — тишина; на пороге — stalled; повтор не чаще repeatMs; разошлось — recovered один раз', async () => {
+  it('below the threshold: silence; at the threshold: stalled; a repeat at most every repeatMs; cleared: recovered once', async () => {
     const watch = watchOf();
 
     await watch.observe(stats({ incidents: 30 * MINUTE - 1, analysis: null }), T0);
@@ -68,7 +68,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       {
         kind: OUTBOX_STALL_NOTICE.stalled,
         group: 'incidents',
-        // «Ждёт с» — T0 − 90 мин, наблюдение — через repeatMs после T0.
+        // "Waiting since" is T0 − 90 min, the observation is repeatMs after T0.
         lagMs: 90 * MINUTE + REPEAT_MS,
         repeat: true,
         pending: 5,
@@ -78,7 +78,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     ]);
   });
 
-  it('группы независимы: свой порог и свой эпизод', async () => {
+  it('groups are independent: their own threshold and their own episode', async () => {
     const watch = watchOf();
 
     await watch.observe(stats({ incidents: 20 * MINUTE, analysis: 20 * MINUTE }), T0);
@@ -88,7 +88,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     ]);
   });
 
-  it('DEAD: первое наблюдение — точка отсчёта; рост — уведомление с приростом; в пределах repeatMs — тишина; убыль — новая точка', async () => {
+  it('DEAD: the first observation is the reference point; growth gives a notice with the increase; within repeatMs, silence; a decrease gives a new reference point', async () => {
     const watch = watchOf();
     const dead = async (count: number, now: number) =>
       watch.observe(stats({ incidents: null, analysis: null }, count), now);
@@ -105,9 +105,9 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     ]);
   });
 
-  it('отказ и молчание канала наблюдение не роняют — предупреждение в журнал', async () => {
+  it('a failure and silence of the channel do not crash the watch: a warning in the log', async () => {
     const failing = watchOf(async () => {
-      throw new Error('канал лежит');
+      throw new Error('channel down');
     });
     const silent = watchOf(() => new Promise(() => undefined), 20);
 
@@ -115,12 +115,12 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     await silent.observe(stats({ incidents: 60 * MINUTE, analysis: null }), T0);
 
     expect(logger.warn.mock.calls.map(([text]) => String(text))).toEqual([
-      '[outbox] уведомление stalled не отправлено: канал лежит',
-      '[outbox] канал уведомлений не ответил за 20 мс (stalled)',
+      '[outbox] notice stalled not sent: channel down',
+      '[outbox] the notification channel did not answer within 20 ms (stalled)',
     ]);
   });
 
-  it('канал ответил: ни одного предупреждения и ни одного оставшегося таймера потолка', async () => {
+  it('the channel answered: not a single warning and not a single ceiling timer left', async () => {
     jest.useFakeTimers();
     try {
       const watch = watchOf(undefined, 60_000);
@@ -129,14 +129,14 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
 
       expect(sent).toHaveLength(1);
       expect(logger.warn).not.toHaveBeenCalled();
-      // Потолок ожидания снят по ответу: висящий таймер держал бы замыкание с уведомлением.
+      // The wait ceiling is cleared on the answer: a hanging timer would hold a closure with the notice.
       expect(jest.getTimerCount()).toBe(0);
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('канал молчит дольше потолка: observe завершается по потолку, предупреждение одно', async () => {
+  it('the channel is silent longer than the ceiling: observe finishes at the ceiling, one warning', async () => {
     jest.useFakeTimers();
     try {
       const watch = watchOf(() => new Promise(() => undefined), 5_000);
@@ -152,20 +152,20 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
 
       expect({ beforeCeiling, done }).toEqual({ beforeCeiling: false, done: true });
       expect(logger.warn.mock.calls.map(([text]) => String(text))).toEqual([
-        '[outbox] канал уведомлений не ответил за 5000 мс (stalled)',
+        '[outbox] the notification channel did not answer within 5000 ms (stalled)',
       ]);
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('канал отказал ПОСЛЕ потолка: поздний отказ — тоже запись в журнал, а не потерянный промис', async () => {
+  it('the channel failed AFTER the ceiling: the late failure is a log entry too, not a lost promise', async () => {
     jest.useFakeTimers();
     try {
       const watch = watchOf(
         () =>
           new Promise((_resolve, reject) => {
-            setTimeout(() => reject(new Error('канал ответил отказом поздно')), 8_000);
+            setTimeout(() => reject(new Error('channel answered with a late failure')), 8_000);
           }),
         5_000,
       );
@@ -176,15 +176,15 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       await jest.advanceTimersByTimeAsync(3_000);
 
       expect(logger.warn.mock.calls.map(([text]) => String(text))).toEqual([
-        '[outbox] канал уведомлений не ответил за 5000 мс (stalled)',
-        '[outbox] уведомление stalled отказало после потолка 5000 мс: канал ответил отказом поздно',
+        '[outbox] the notification channel did not answer within 5000 ms (stalled)',
+        '[outbox] notice stalled failed after the ceiling of 5000 ms: channel answered with a late failure',
       ]);
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('время ожидания не определилось (Invalid Date из ±infinity): эпизод не снимается ложным recovered', async () => {
+  it('the wait time could not be determined (Invalid Date from ±infinity): the episode is not cleared with a false recovered', async () => {
     const watch = watchOf();
     const invalid: OutboxBacklogStats = {
       ...stats({ incidents: null, analysis: null }),
@@ -200,11 +200,11 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       OUTBOX_STALL_NOTICE.recovered,
     ]);
     expect(logger.warn.mock.calls.map(([text]) => String(text))).toEqual([
-      expect.stringContaining('incidents: время ожидания старейшего PENDING не определилось'),
+      expect.stringContaining('incidents: the wait time of the oldest PENDING could not be determined'),
     ]);
   });
 
-  it('время ожидания не определилось без эпизода — stalled: «не смогли определить» не значит «всё хорошо»', async () => {
+  it('the wait time could not be determined without an episode gives stalled: "could not determine" does not mean "all is well"', async () => {
     const watch = watchOf();
 
     await watch.observe(
@@ -227,7 +227,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     ]);
   });
 
-  it('негодное now — отказ вызова, а не тихое «застоя нет»', async () => {
+  it('an unusable now is a call refusal, not a quiet "no stall"', async () => {
     const watch = watchOf();
 
     await watch.observe(stats({ incidents: 60 * MINUTE, analysis: null }), T0);
@@ -240,7 +240,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     expect(sent.map((notice) => notice.kind)).toEqual([OUTBOX_STALL_NOTICE.stalled]);
   });
 
-  it('в уведомлении группы — число PENDING ЭТОЙ группы (groupPending), pending — вся таблица', async () => {
+  it('a group notice has the PENDING count of THIS group (groupPending), pending is the whole table', async () => {
     const watch = watchOf();
     const withGroups = (incidents: number | null): OutboxBacklogStats => {
       const snapshot = {
@@ -266,7 +266,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     ]);
   });
 
-  describe('горизонт очистки', () => {
+  describe('cleanup horizon', () => {
     const horizon = (xminAgeMs: number | null, claimHeadBuffers = 1, xminAgeXids: number | null = 10) => ({
       xminAgeMs,
       xminAgeXids,
@@ -290,7 +290,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
         horizon: limits,
       });
 
-    it('держится дольше порога — один сигнал на эпизод, напоминание не чаще repeatMs, отпущен — released', async () => {
+    it('held longer than the threshold: one signal per episode, a reminder at most every repeatMs, released gives released', async () => {
       const watch = horizonWatch({ maxXminAgeMs: 10 * MINUTE });
 
       await watch.observeHorizon(horizon(10 * MINUTE - 1), T0);
@@ -314,7 +314,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       });
     });
 
-    it('порог по транзакциям — когда время чужой сессии не видно; голова индекса — свой эпизод', async () => {
+    it('a threshold in transactions for when the time of another session is not visible; the index head is its own episode', async () => {
       const watch = horizonWatch({ maxXminAgeXids: 1_000, maxClaimHeadBuffers: 500 });
 
       await watch.observeHorizon(horizon(null, 499, 999), T0);
@@ -329,7 +329,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       ]);
     });
 
-    it('без порогов — отказ настройки; без опции — горизонт не нужен и не наблюдается', async () => {
+    it('without thresholds a setting refusal; without the option the horizon is not needed and not watched', async () => {
       expect(() => horizonWatch({})).toThrow(OutboxConfigError);
       expect(() => horizonWatch({ maxClaimHeadBuffers: 0 })).toThrow(OutboxConfigError);
       const plain = watchOf();
@@ -340,8 +340,8 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     });
   });
 
-  describe('первая отправка не дошла — эпизод не отмечен, повтор на следующем наблюдении, а не через repeatMs', () => {
-    /** Канал, отказывающий на первых `failures` вызовах; пишет каждую попытку. */
+  describe('the first send did not get through: the episode is not marked, a repeat on the next observation, not after repeatMs', () => {
+    /** A channel that fails on the first `failures` calls; records every attempt. */
     const flaky = (failures: number) => {
       const attempts: string[] = [];
       let left = failures;
@@ -349,14 +349,14 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
         attempts.push(notice.kind);
         if (left > 0) {
           left -= 1;
-          throw new Error('канал лежит');
+          throw new Error('channel down');
         }
         sent.push(notice);
       };
       return { attempts, notify };
     };
 
-    it('stalled: отказ первой отправки — повтор через минуту, repeat: false', async () => {
+    it('stalled: a failure of the first send gives a repeat a minute later, repeat: false', async () => {
       const channel = flaky(1);
       const watch = watchOf(channel.notify);
 
@@ -377,14 +377,14 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       ]);
     });
 
-    it('recovered: отказ отправки — эпизод не снят, recovered уходит на следующем наблюдении', async () => {
+    it('recovered: a send failure does not clear the episode, recovered goes out on the next observation', async () => {
       const attempts: string[] = [];
       let failRecovered = true;
       const watch = watchOf(async (notice) => {
         attempts.push(notice.kind);
         if (notice.kind === OUTBOX_STALL_NOTICE.recovered && failRecovered) {
           failRecovered = false;
-          throw new Error('канал лежит');
+          throw new Error('channel down');
         }
         sent.push(notice);
       });
@@ -405,7 +405,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       ]);
     });
 
-    it('dead-letters: отказ первой отправки — повтор несёт весь прирост (added = 5), а не теряет его', async () => {
+    it('dead-letters: a failure of the first send; the repeat carries the whole increase (added = 5) instead of losing it', async () => {
       const channel = flaky(1);
       const watch = watchOf(channel.notify);
       const dead = async (count: number, now: number) =>
@@ -420,7 +420,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       expect(sent).toEqual([{ kind: OUTBOX_STALL_NOTICE.deadLetters, added: 5, total: 5 }]);
     });
 
-    it('горизонт: отказ первой отправки horizon-held и claim-head-bloated — оба повторены, released после', async () => {
+    it('horizon: a failure of the first send of horizon-held and claim-head-bloated; both are repeated, released after', async () => {
       const channel = flaky(2);
       const watch = new OutboxStallWatch({
         groups: { g: { eventTypes: ['t'], lagMs: 1 } },
@@ -445,7 +445,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       expect(channel.attempts).toHaveLength(6);
     });
 
-    it('горизонт: отказ отправки horizon-released — эпизод не снят, released уходит на следующем наблюдении', async () => {
+    it('horizon: a send failure of horizon-released does not clear the episode, released goes out on the next observation', async () => {
       const attempts: string[] = [];
       let failReleased = true;
       const watch = new OutboxStallWatch({
@@ -456,7 +456,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
           attempts.push(notice.kind);
           if (notice.kind === OUTBOX_STALL_NOTICE.horizonReleased && failReleased) {
             failReleased = false;
-            throw new Error('канал лежит');
+            throw new Error('channel down');
           }
           sent.push(notice);
         },
@@ -477,7 +477,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
       ]);
     });
 
-    it('канал молчит дольше sendTimeoutMs — «не отправлено»: повтор на следующем наблюдении (дубль дешевле пропуска)', async () => {
+    it('the channel is silent longer than sendTimeoutMs, that is "not sent": a repeat on the next observation (a duplicate is cheaper than a miss)', async () => {
       jest.useFakeTimers();
       try {
         let calls = 0;
@@ -499,7 +499,7 @@ describe('OutboxStallWatch: один сигнал на эпизод', () => {
     });
   });
 
-  it('пустой набор групп, группа без типов, неверный порог — отказ настройки', () => {
+  it('an empty group set, a group without types, an invalid threshold are a setting refusal', () => {
     const base = { repeatMs: 1, sendTimeoutMs: 1, notify: async () => undefined };
     const attempts = [
       () => new OutboxStallWatch({ ...base, groups: {} }),

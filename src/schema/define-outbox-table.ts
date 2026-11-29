@@ -24,15 +24,15 @@ import { outboxIndexSpecs } from './outbox-index-specs';
 import type { OutboxTableOptions } from './outbox-table-options.type';
 import { naiveLocalTimestamp, zonedTimestamp } from './outbox-timestamp-columns';
 
-/** Колонки таблицы. */
+/** Table columns. */
 const columnsOf = (options: OutboxTableOptions) => {
   const timestamp = options.timestamps === OUTBOX_TIMESTAMP.naiveLocal ? naiveLocalTimestamp : zonedTimestamp;
   const id = uuid('id')
     .notNull()
     .default(sql.raw(options.idDefault ?? OUTBOX_ID_DEFAULT.genRandomUuid));
   return {
-    // PRIMARY KEY колонки меняет только флаг построителя; приведение типа
-    // оставляет у таблицы один тип при обоих способах объявить PK.
+    // PRIMARY KEY of a column changes only a builder flag; the type cast
+    // leaves the table with one type for both ways of declaring the PK.
     id: options.primaryKeyName === undefined ? (id.primaryKey() as unknown as typeof id) : id,
     aggregateType: varchar('aggregate_type', { length: OUTBOX_COLUMN_LENGTH.aggregateType }).notNull(),
     aggregateId: varchar('aggregate_id', { length: OUTBOX_COLUMN_LENGTH.aggregateId }).notNull(),
@@ -42,45 +42,45 @@ const columnsOf = (options: OutboxTableOptions) => {
       .notNull()
       .default(OUTBOX_STATUS.pending),
     attempts: integer('attempts').notNull().default(0),
-    // Хранилище пишет max_attempts явно; DEFAULT — для чужих INSERT и снимка
-    // drizzle-kit, и он тот же, что у настроек.
+    // The store writes max_attempts explicitly; the DEFAULT is for foreign INSERTs and the
+    // drizzle-kit snapshot, and it is the same as in the settings.
     maxAttempts: integer('max_attempts').notNull().default(OUTBOX_DEFAULTS.maxAttempts),
     nextAttemptAt: timestamp('next_attempt_at').notNull(),
     claimedAt: timestamp('claimed_at'),
     claimedBy: varchar('claimed_by', { length: OUTBOX_COLUMN_LENGTH.claimedBy }),
     publishedAt: timestamp('published_at'),
     lastError: text('last_error'),
-    // DEFAULT остаётся ради формы существующих таблиц; библиотека пишет
-    // `created_at` явно часами процесса (`OUTBOX_INSERTED_COLUMNS`).
+    // The DEFAULT stays for the shape of existing tables; the library writes
+    // `created_at` explicitly with the process clock (`OUTBOX_INSERTED_COLUMNS`).
     createdAt: timestamp('created_at').notNull().default(sql`now()`),
   };
 };
 
 /**
- * Таблица по колонкам: PK, индексы из `outboxIndexSpecs`. Обобщена по набору
- * колонок, чтобы тип таблицы знал колонку `headers`, когда она есть.
+ * A table from columns: PK, indexes from `outboxIndexSpecs`. Generic over the column
+ * set, so that the table type knows the `headers` column when it exists.
  */
 const tableOf = <TColumns extends ReturnType<typeof columnsOf> & Record<string, PgColumnBuilderBase>>(
   options: OutboxTableOptions,
   columns: TColumns,
 ) => {
   const specs = outboxIndexSpecs(options);
-  // Таблица в схеме — `pgSchema(…).table`; тип — как у `pgTable`: имя схемы
-  // запросам drizzle нужно в рантайме, а не в типе таблицы.
+  // A table in a schema is `pgSchema(…).table`; the type is as for `pgTable`: the schema name
+  // is needed by drizzle queries at runtime, not in the table type.
   const table =
     options.schema === undefined
       ? pgTable
       : (pgSchema(identifier('schema', options.schema)).table as unknown as typeof pgTable);
   return table(options.name, columns, (t) => {
-    // Колонки индексов — по имени колонки базы: список индексов один на схему,
-    // DDL и проверку базы (`outboxIndexSpecs`).
+    // Index columns are by the database column name: one index list for the schema,
+    // DDL and the database check (`outboxIndexSpecs`).
     const byName = new Map<string, ExtraConfigColumn>(
       Object.values(t).map((column) => [(column as ExtraConfigColumn).name, column as ExtraConfigColumn]),
     );
     const column = (name: string): ExtraConfigColumn => {
       const found = byName.get(name);
       if (found === undefined) {
-        throw new Error(`outbox: у таблицы нет колонки ${name}`);
+        throw new Error(`outbox: the table has no column ${name}`);
       }
       return found;
     };
@@ -101,29 +101,29 @@ const tableOf = <TColumns extends ReturnType<typeof columnsOf> & Record<string, 
   });
 };
 
-/** Колонки таблицы с опцией `headers`. */
+/** Table columns with the `headers` option. */
 const columnsWithHeaders = (options: OutboxTableOptions) => ({
   ...columnsOf(options),
   headers: jsonb('headers').$type<Record<string, string>>(),
 });
 
 /**
- * Таблица outbox для схемы drizzle — то, что видит drizzle-kit и запросы
- * сервиса к этой таблице (разбор DEAD и т. п.). Хранилищу библиотеки схема не
- * нужна: оно пишет сырой SQL по имени таблицы.
+ * The outbox table for a drizzle schema: what drizzle-kit and the service queries
+ * to this table see (DEAD triage and so on). The library store does not need the
+ * schema: it writes raw SQL by the table name.
  *
- * Сервис объявляет её в своей схеме: `export const outboxEvents =
- * defineOutboxTable({...})`, и `drizzle-kit generate` пишет миграцию. Для
- * ручной миграции — `outboxTableSql` с теми же опциями (их совпадение держит
- * db-спека схемы).
+ * The service declares it in its schema: `export const outboxEvents =
+ * defineOutboxTable({...})`, and `drizzle-kit generate` writes a migration. For a
+ * manual migration, `outboxTableSql` with the same options (their match is held by
+ * the schema db spec).
  *
- * PK двумя способами, потому что так их видит drizzle-kit: PRIMARY KEY
- * колонки и именованное ограничение — разные снимки, и неверный способ дал бы
- * миграцию «снять PK, поставить PK» на живой таблице.
+ * PK in two ways, because that is how drizzle-kit sees them: a column PRIMARY KEY
+ * and a named constraint are different snapshots, and the wrong way would give
+ * a "drop PK, add PK" migration on a live table.
  *
- * `headers: true` (литералом) — колонка `headers` есть и в типе таблицы
- * (`OutboxTableWithHeaders`); опция, известная только в рантайме (`boolean`),
- * даёт тип без неё — колонка тогда есть только в рантайме.
+ * `headers: true` (as a literal): the `headers` column exists in the table type too
+ * (`OutboxTableWithHeaders`); an option known only at runtime (`boolean`)
+ * gives a type without it: the column then exists only at runtime.
  */
 export function defineOutboxTable(
   options: OutboxTableOptions & { readonly headers: true },
@@ -132,8 +132,8 @@ export function defineOutboxTable(
   options: OutboxTableOptions,
 ): ReturnType<typeof tableOf<ReturnType<typeof columnsOf>>>;
 export function defineOutboxTable(options: OutboxTableOptions) {
-  // Имя — идентификатор до 63 знаков: длиннее Postgres молча обрезал бы, и
-  // таблица жила бы под другим именем, чем у хранилища.
+  // The name is an identifier of up to 63 characters: Postgres would silently truncate a longer one, and
+  // the table would live under a different name than the store uses.
   identifier('name', options.name);
   if (options.primaryKeyName !== undefined) {
     outboxConstraintName('primaryKeyName', options.primaryKeyName);
@@ -143,8 +143,8 @@ export function defineOutboxTable(options: OutboxTableOptions) {
     : tableOf(options, columnsOf(options));
 }
 
-/** Тип таблицы outbox для запросов сервиса. */
+/** Outbox table type for service queries. */
 export type OutboxTable = ReturnType<typeof tableOf<ReturnType<typeof columnsOf>>>;
 
-/** Тип таблицы outbox с колонкой `headers` (`defineOutboxTable({ …, headers: true })`). */
+/** Outbox table type with the `headers` column (`defineOutboxTable({ …, headers: true })`). */
 export type OutboxTableWithHeaders = ReturnType<typeof tableOf<ReturnType<typeof columnsWithHeaders>>>;

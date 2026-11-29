@@ -1,11 +1,11 @@
 /**
- * Релей останавливается и дедлайн остановки истёк: доставка прервана. Событие
- * возвращается в PENDING БЕЗ траты попытки и без паузы типа — его доставит
- * следующий процесс, а не перехват через окно.
+ * The relay is stopping and the stop deadline expired: delivery interrupted. The event
+ * goes back to PENDING WITHOUT spending an attempt and without a type pause: the next
+ * process delivers it, not a reclaim through the window.
  */
 export class OutboxRelayStoppingError extends Error {
   public constructor(deadlineMs: number) {
-    super(`релей останавливается: дедлайн остановки ${deadlineMs} мс истёк, доставка прервана`);
+    super(`relay stopping: stop deadline of ${deadlineMs} ms expired, delivery interrupted`);
     this.name = OutboxRelayStoppingError.name;
   }
 }

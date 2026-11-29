@@ -35,21 +35,21 @@ import { readOutboxHorizon } from './read-outbox-horizon';
 import { runOutboxQuery } from './run-outbox-query';
 
 /**
- * Хранилище outbox: запись в транзакцию вызывающего, захват, отметки, снимок
- * backlog'а, прунинг. Все запросы — сырой SQL через `execute` (база или
- * транзакция drizzle над node-postgres); схема drizzle хранилищу не нужна.
+ * The outbox store: writing in the caller's transaction, claim, marks, backlog
+ * snapshot, pruning. All queries are raw SQL through `execute` (a database or a
+ * drizzle transaction over node-postgres); the store does not need a drizzle schema.
  *
- * Время — часы ПРОЦЕССА, параметром запроса, и ни одного `now()` сервера:
- * колонки naive-формы хранят стенное время процесса, и `now()` сервера в его
- * зоне сдвинул бы ось на разницу зон. Date уходит драйверу pg местной строкой
- * со смещением: naive-колонка смещение отбрасывает (стенное время процесса),
- * `timestamptz` — учитывает. Обе формы таблицы работают одним SQL.
+ * Time is the PROCESS clock, as a query parameter, and not a single server `now()`:
+ * naive-form columns store the wall time of the process, and the server's `now()` in its
+ * zone would shift the axis by the zone difference. A Date goes to the pg driver as a local string
+ * with an offset: a naive column drops the offset (the wall time of the process),
+ * `timestamptz` takes it into account. Both table forms work with one SQL.
  *
- * Отметки (`markPublished`, `markFailed`, `markDeferred`, `markRejected`)
- * применяются только к строке В НАШЕМ ЗАХВАТЕ: DISPATCHING И токен захвата
- * события. Опоздавшая реплика, чей батч перехватили, иначе переписала бы итог
- * нового прохода: PUBLISHED обратно в PENDING (ещё одна доставка) или в DEAD
- * (ложный алерт) со счётчиком попыток прошлого захвата.
+ * Marks (`markPublished`, `markFailed`, `markDeferred`, `markRejected`)
+ * apply only to a row IN OUR CLAIM: DISPATCHING AND the claim token of the
+ * event. A late replica whose batch was reclaimed would otherwise overwrite the result
+ * of the new pass: PUBLISHED back to PENDING (one more delivery) or to DEAD
+ * (a false alert) with the attempt counter of the previous claim.
  */
 export class OutboxStore {
   public readonly config: OutboxConfig;
@@ -60,10 +60,10 @@ export class OutboxStore {
 
   private readonly _writer: OutboxWriter;
 
-  /** Колонки ответа: с `headers`, если таблица их несёт (опция `headers`). */
+  /** Answer columns: with `headers` if the table carries them (the `headers` option). */
   private readonly _columns: { readonly list: SQL; readonly claimed: SQL };
 
-  /** Проверка парсера времени драйвера — один раз, до первого захвата (успех кэшируется, отказ — нет). */
+  /** Driver time parser check: once, before the first claim (success is cached, failure is not). */
   private _timeParserChecked: Promise<void> | null = null;
 
   public constructor(
@@ -76,7 +76,7 @@ export class OutboxStore {
       this.config.schema === null
         ? sql`${sql.identifier(this.config.table)}`
         : sql`${sql.identifier(this.config.schema)}.${sql.identifier(this.config.table)}`;
-    // Лениво: ссылка, снятая при создании, не видела бы подмен Math.random.
+    // Lazily: a reference taken at construction would not see replacements of Math.random.
     this._random = deps.random ?? ((): number => Math.random());
     this._writer = new OutboxWriter(this.config, this._table, deps);
     this._columns = this.config.headers
@@ -85,16 +85,16 @@ export class OutboxStore {
   }
 
   /**
-   * Пишет события в ТРАНЗАКЦИЮ ВЫЗЫВАЮЩЕГО — в этом весь смысл паттерна:
-   * запись без события и событие без записи невозможны. Бросает при отказе,
-   * чтобы транзакция откатилась целиком.
+   * Writes events into the CALLER'S TRANSACTION, and that is the whole point of the pattern:
+   * a record without an event and an event without a record are impossible. Throws on failure
+   * so that the transaction is rolled back entirely.
    *
-   * INSERT нарезается по `insertBatchSize`: один INSERT на тысячи событий
-   * упёрся бы в предел протокола (65 535 параметров) и откатил бы транзакцию
-   * вызывающего вместе с его записью. События типов с правилом слияния
-   * дописываются в открытое окно своего ключа (`_enqueueCoalescing`).
+   * The INSERT is cut by `insertBatchSize`: one INSERT for thousands of events
+   * would hit the protocol limit (65,535 parameters) and roll back the transaction
+   * of the caller together with its record. Events of types with a coalescing rule
+   * are appended to the open window of their key (`_enqueueCoalescing`).
    *
-   * `tx` — транзакция (`OutboxTransaction`): корневая база — отказ до запроса.
+   * `tx` is a transaction (`OutboxTransaction`): the root database is refused before the query.
    */
   public async enqueue(
     tx: OutboxTransaction,
@@ -105,23 +105,23 @@ export class OutboxStore {
   }
 
   /**
-   * Забирает до `limit` готовых событий: PENDING, чей срок настал, и
-   * DISPATCHING, захваченные раньше окна перехвата (реплика умерла между
-   * захватом и отметкой). Типы из `excludeEventTypes` (их получатель на паузе
-   * backpressure) не забираются ни в одной ветке.
+   * Takes up to `limit` ready events: PENDING whose time has come, and
+   * DISPATCHING claimed earlier than the reclaim window (a replica died between
+   * the claim and the mark). Types from `excludeEventTypes` (their receiver is paused by
+   * backpressure) are not taken in any branch.
    *
-   * Одна инструкция: кандидаты выбираются с `FOR UPDATE SKIP LOCKED` (строку,
-   * которую держит другая реплика, пропускаем, а не ждём; строку, изменённую
-   * после снимка, Postgres перепроверяет по условию), помечаются DISPATCHING
-   * с токеном ЭТОГО захвата и возвращаются. `MATERIALIZED`: подзапрос с LIMIT
-   * обязан выполниться один раз — встроенный в план, он мог бы выполниться
-   * повторно и захватить больше `limit`.
+   * One statement: candidates are chosen with `FOR UPDATE SKIP LOCKED` (a row
+   * held by another replica is skipped, not waited for; a row changed
+   * after the snapshot is rechecked by Postgres against the condition), marked DISPATCHING
+   * with the token of THIS claim and returned. `MATERIALIZED`: the subquery with LIMIT
+   * must run once; inlined into the plan, it could run
+   * again and claim more than `limit`.
    *
-   * Порядок ответа — `created_at, id` (RETURNING порядка не обещает).
+   * The answer order is `created_at, id` (RETURNING does not promise an order).
    *
-   * Перехват DISPATCHING тратит попытку: доставка, не дошедшая до отметки
-   * (процесс упал на этом событии), — тоже попытка. Иначе событие, роняющее
-   * процесс, перехватывалось бы бесконечно, не уходя в DEAD.
+   * A reclaim of DISPATCHING spends an attempt: a delivery that did not reach a mark
+   * (the process crashed on this event) is an attempt too. Otherwise an event that crashes
+   * the process would be reclaimed forever without going to DEAD.
    */
   public async claimBatch(
     limit: number = this.config.batchSize,
@@ -132,13 +132,13 @@ export class OutboxStore {
     if (batch === 0) {
       return [];
     }
-    // До захвата: подменённый парсер времени обнаружился бы только ПОСЛЕ
-    // зафиксированного захвата, и весь backlog ушёл бы через перехваты в DEAD.
+    // Before the claim: a replaced time parser would otherwise be discovered only AFTER
+    // a committed claim, and the whole backlog would go through reclaims to DEAD.
     await this.checkTimeParser();
     const stuckBefore = new Date(now.getTime() - this.config.reclaimStuckAfterMs);
 
-    // `<> ALL(пустой массив)` истинно: пустой список исключений — без условия,
-    // как и задумано (в отличие от `NOT IN ()`, который в SQL невыразим).
+    // `<> ALL(empty array)` is true: an empty exclusion list means no condition,
+    // as intended (unlike `NOT IN ()`, which cannot be expressed in SQL).
     const result = await runOutboxQuery(
       'claimBatch',
       this._db,
@@ -162,11 +162,11 @@ export class OutboxStore {
   }
 
   /**
-   * Зависшие доставки, исчерпавшие попытки И срок жизни, — в DEAD, до захвата.
-   * Каждый перехват тратит попытку (`claimBatch`), и без этого шага событие,
-   * роняющее процесс, крутилось бы по кругу: перехват → падение → перехват.
-   * Правило то же, что у `markFailed`: DEAD — когда исчерпаны и попытки, и
-   * `deadAfterMs`. Возвращает типы снятых событий (по одному на событие).
+   * Stuck deliveries that exhausted attempts AND lifetime go to DEAD, before the claim.
+   * Each reclaim spends an attempt (`claimBatch`), and without this step an event
+   * that crashes the process would go round in a loop: reclaim → crash → reclaim.
+   * The rule is the same as in `markFailed`: DEAD when both attempts and
+   * `deadAfterMs` are exhausted. Returns the types of the retired events (one per event).
    */
   public async retireStuck(now: Date = new Date(), limit: number = this.config.batchSize): Promise<string[]> {
     const batch = OutboxStore._limit('retireStuck', limit);
@@ -200,9 +200,9 @@ export class OutboxStore {
   }
 
   /**
-   * PUBLISHED, `published_at`, причина обнуляется — только у строк в нашем
-   * захвате. Возвращает число отмеченных: меньше переданных — часть строк
-   * перехватили или уже отметили.
+   * PUBLISHED, `published_at`, the reason is cleared, only for rows in our
+   * claim. Returns the number marked: fewer than given means some rows
+   * were reclaimed or already marked.
    */
   public async markPublished(messages: readonly OutboxMessage[], now: Date = new Date()): Promise<number> {
     const own = messages.filter((message) => message.claimedBy !== null);
@@ -221,9 +221,9 @@ export class OutboxStore {
   }
 
   /**
-   * Неудача: попытка +1 (счётчик — из переданного события, а не из базы),
-   * backoff с jitter, PENDING; DEAD — когда исчерпаны И попытки, И срок жизни
-   * (`deadAfterMs`; 0 — по одним попыткам).
+   * Failure: attempt +1 (the counter comes from the given event, not from the database),
+   * backoff with jitter, PENDING; DEAD when BOTH attempts AND lifetime are exhausted
+   * (`deadAfterMs`; 0 means by attempts alone).
    */
   public async markFailed(
     message: OutboxMessage,
@@ -235,9 +235,9 @@ export class OutboxStore {
   }
 
   /**
-   * `markFailed` для пачки — ОДНОЙ инструкцией: по запросу на событие отметки
-   * пачки из 200 отказов шли бы 200 раундтрипами и съедали запас окна
-   * перехвата. Исход — по событию, в порядке входа.
+   * `markFailed` for a batch in ONE statement: with a query per event, the marks
+   * of a batch of 200 failures would take 200 round trips and eat the margin of the reclaim
+   * window. The outcome is per event, in input order.
    */
   public async markFailedMany(
     items: ReadonlyArray<{ readonly message: OutboxMessage; readonly reason: string }>,
@@ -245,9 +245,9 @@ export class OutboxStore {
   ): Promise<OutboxFailOutcome[]> {
     const planned = items.map(({ message, reason }) => {
       const attempts = message.attempts + 1;
-      // Возраст не определить (created_at не разобрался: -infinity, чужой парсер
-      // времени) — попытки решают одни: иначе DEAD недостижим, и событие
-      // повторялось бы вечно.
+      // The age cannot be determined (created_at did not parse: -infinity, someone else's time
+      // parser): attempts alone decide; otherwise DEAD is unreachable, and the event
+      // would repeat forever.
       const age = now.getTime() - message.createdAt.getTime();
       const dead = attempts >= message.maxAttempts && (Number.isNaN(age) || age >= this.config.deadAfterMs);
       return {
@@ -281,9 +281,9 @@ export class OutboxStore {
   }
 
   /**
-   * Получатель попросил повторить позже: PENDING на `delayMs` + jitter БЕЗ траты
-   * попытки — перегрузка получателя не поломка, и считать её попыткой значило
-   * бы уводить события в DEAD за время обычной перегрузки. `true` — отмечено.
+   * The receiver asked to retry later: PENDING for `delayMs` + jitter WITHOUT spending
+   * an attempt: receiver overload is not a breakage, and counting it as an attempt would
+   * send events to DEAD during an ordinary overload. `true` means marked.
    */
   public async markDeferred(
     message: OutboxMessage,
@@ -296,9 +296,9 @@ export class OutboxStore {
   }
 
   /**
-   * `markDeferred` для пачки — одной инструкцией; `delayMs` у каждого свой (0 —
-   * без паузы, только jitter). `jitter: false` — ровно `delayMs`: событие,
-   * прерванное своей остановкой, возвращается в PENDING сразу.
+   * `markDeferred` for a batch in one statement; each has its own `delayMs` (0 means
+   * no pause, only jitter). `jitter: false` means exactly `delayMs`: an event
+   * interrupted by its own stop goes back to PENDING at once.
    */
   public async markDeferredMany(
     items: ReadonlyArray<{
@@ -310,11 +310,11 @@ export class OutboxStore {
     now: Date = new Date(),
   ): Promise<boolean[]> {
     for (const { delayMs } of items) {
-      // Infinity дал бы next_attempt_at = infinity — событие навсегда PENDING и
-      // невидимо захвату; NaN и отрицательное — отказ изнутри UPDATE.
+      // Infinity would give next_attempt_at = infinity: the event PENDING forever and
+      // invisible to the claim; NaN and negative values fail from inside the UPDATE.
       if (delayMs !== undefined && !(Number.isFinite(delayMs) && delayMs >= 0)) {
         throw new RangeError(
-          `outbox.markDeferred: delayMs — конечное число ≥ 0, получено ${outboxValueText(delayMs)}`,
+          `outbox.markDeferred: delayMs — expected a finite number ≥ 0, got ${outboxValueText(delayMs)}`,
         );
       }
     }
@@ -337,15 +337,18 @@ export class OutboxStore {
   }
 
   /**
-   * Окончательный отказ получателя (опция `rejected`): REJECTED сразу, без
-   * backoff; попытка +1, причина своя у каждого события, `published_at` — чтобы
-   * событие ушло обычным прунингом. Одна инструкция на весь батч: статус
-   * заведён под массовые отказы, цикл дал бы до `batchSize` запросов.
-   * Повторившееся в списке событие получает ПЕРВУЮ причину и одну попытку.
+   * A final refusal by the receiver (the `rejected` option): REJECTED at once, without
+   * backoff; attempt +1, each event has its own reason, `published_at` so that
+   * the event goes away with ordinary pruning. One statement for the whole batch: the status
+   * exists for mass refusals, a loop would give up to `batchSize` queries.
+   * An event repeated in the list gets the FIRST reason and one attempt.
    */
   public async markRejected(rejections: readonly OutboxRejection[], now: Date = new Date()): Promise<number> {
     if (!this.config.rejected) {
-      throw new OutboxConfigError('rejected', 'markRejected без опции rejected: статуса REJECTED нет');
+      throw new OutboxConfigError(
+        'rejected',
+        'markRejected without the rejected option: there is no REJECTED status',
+      );
     }
     const own = rejections.filter((rejection) => rejection.message.claimedBy !== null);
     if (own.length === 0) {
@@ -374,14 +377,14 @@ export class OutboxStore {
   }
 
   /**
-   * Негодные индексы таблицы: нет, INVALID (упавший `CREATE INDEX
-   * CONCURRENTLY`) или с тем же именем, но другим определением. Пустой список —
-   * всё на месте. Без индекса порядка захвата outbox работает, но каждый опрос
-   * сортирует весь готовый backlog, — забытая или недостроенная миграция не
-   * видна ничем, кроме медленного захвата. Звать на старте и писать в журнал.
-   * `indexNames` — те же, что у `defineOutboxTable`; индексы опций хранилища
-   * (`coalescing`, `ordering`, `fairness`) ожидаются всегда, по заданному имени
-   * или `<таблица>_aggregate_event_idx` / `_aggregate_order_idx` / `_fairness_idx`.
+   * Unusable table indexes: missing, INVALID (a failed `CREATE INDEX
+   * CONCURRENTLY`) or with the same name but another definition. An empty list means
+   * everything is in place. Without the claim order index outbox works, but every poll
+   * sorts the whole ready backlog: a forgotten or unfinished migration is not
+   * visible by anything except a slow claim. Call it on start and write to the log.
+   * `indexNames` are the same as in `defineOutboxTable`; the indexes of store options
+   * (`coalescing`, `ordering`, `fairness`) are always expected, by the given name
+   * or `<table>_aggregate_event_idx` / `_aggregate_order_idx` / `_fairness_idx`.
    */
   public async checkIndexes(indexNames?: OutboxTableOptions['indexNames']): Promise<OutboxIndexProblem[]> {
     const { table, schema, coalescing, ordering, fairness } = this.config;
@@ -404,17 +407,17 @@ export class OutboxStore {
     return await checkOutboxIndexes(this._db, qualified, specs);
   }
 
-  /** Имена негодных индексов (`checkIndexes`): отсутствующие, INVALID и с чужим определением. */
+  /** Names of unusable indexes (`checkIndexes`): missing, INVALID and with a foreign definition. */
   public async missingIndexes(indexNames?: OutboxTableOptions['indexNames']): Promise<string[]> {
     return (await this.checkIndexes(indexNames)).map((problem) => problem.name);
   }
 
   /**
-   * Снимок backlog'а одним запросом. WHERE по статусу обязателен, хотя FILTER
-   * и без него дал бы те же числа: без него запрос читал бы ВСЮ таблицу,
-   * включая доставленные за весь ретеншн, а зовут его раз в опрос на каждой
-   * реплике. `groups` — группы типов, у которых нужен свой «ждёт с»
-   * (уведомления о застое); пустая группа — отказ.
+   * A backlog snapshot in one query. The WHERE on status is required, although FILTER
+   * would give the same numbers without it: without it the query would read the WHOLE table,
+   * including those delivered during the whole retention, and it is called once per poll on every
+   * replica. `groups` are type groups that need their own "waiting since"
+   * (stall notices); an empty group is refused.
    */
   public async backlogStats(
     groups: Readonly<Record<string, readonly string[]>> = {},
@@ -423,18 +426,18 @@ export class OutboxStore {
     const perGroup = names.map((name, i) => {
       const eventTypes = groups[name] ?? [];
       if (eventTypes.length === 0) {
-        throw new OutboxConfigError(`groups[${name}]`, 'пустой список типов');
+        throw new OutboxConfigError(`groups[${name}]`, 'empty type list');
       }
       const inGroup = sql`status = ${OUTBOX_STATUS.pending} AND event_type = ANY(${sql.param([...eventTypes])}::varchar[])`;
       return sql`, min(${OUTBOX_STORE_SQL.waitingSince}) FILTER (WHERE ${inGroup}) AS ${sql.identifier(`g${i}`)},
                    count(*) FILTER (WHERE ${inGroup})::int AS ${sql.identifier(`n${i}`)}`;
     });
 
-    // DEAD — отдельным запросом по индексу статуса: они копятся до разбора, и
-    // в общем запросе со статусами захвата их подсчёт читал кучу целиком
-    // (50 тыс. DEAD — Seq Scan и ~2000 буферов на каждом сборе). Отдельно —
-    // index-only по `status_next_attempt_idx`, а общий запрос видит только
-    // строки захвата.
+    // DEAD in a separate query by the status index: they pile up until triage, and
+    // in the shared query with the claim statuses counting them read the heap entirely
+    // (50 thousand DEAD: a Seq Scan and ~2000 buffers on every collection). Separately it is
+    // index-only over `status_next_attempt_idx`, and the shared query sees only
+    // claim rows.
     const result = await runOutboxQuery(
       'backlogStats',
       this._db,
@@ -466,16 +469,16 @@ export class OutboxStore {
   }
 
   /**
-   * Удаляет до `limit` доставленных (PUBLISHED и REJECTED) с `published_at`
-   * раньше `cutoff` — ограниченным DELETE, без большой блокировки. DEAD не
-   * трогает: они ждут разбора. Возвращает число удалённых (меньше `limit` —
-   * удалять больше нечего).
+   * Deletes up to `limit` delivered events (PUBLISHED and REJECTED) with `published_at`
+   * before `cutoff`, with a bounded DELETE, without a big lock. Does not touch
+   * DEAD: they wait for triage. Returns the number deleted (fewer than `limit` means
+   * there is nothing more to delete).
    *
-   * Строки выбираются `FOR UPDATE SKIP LOCKED`: прунинг идёт на каждой реплике,
-   * и без этого вторая выбирала бы те же строки, ждала COMMIT первой на каждой
-   * (а при разном порядке обхода — ловила бы deadlock) и удаляла меньше. Порядка
-   * нет намеренно: пропуск занятых строк ожиданий не создаёт, а сортировка по
-   * `published_at` читала бы весь хвост доставленных.
+   * Rows are taken `FOR UPDATE SKIP LOCKED`: pruning runs on every replica,
+   * and without it the second would pick the same rows, wait for the COMMIT of the first on each
+   * (and with a different walk order, hit a deadlock) and delete less. There is no order
+   * on purpose: skipping locked rows creates no waits, while sorting by
+   * `published_at` would read the whole tail of delivered events.
    */
   public async prune(cutoff: Date, limit: number = this.config.pruneBatchSize): Promise<number> {
     const batch = OutboxStore._limit('prune', limit);
@@ -498,21 +501,21 @@ export class OutboxStore {
   }
 
   /**
-   * `ANALYZE` таблицы: после всплеска backlog'а статистика устаревает, и
-   * планировщик выбирает обход индекса порядка через всю неготовую голову
-   * (замер: 3.6 мс против 0.69 со свежей статистикой). Нужны права владельца
-   * таблицы (или MAINTAIN в Postgres 17).
+   * `ANALYZE` of the table: after a backlog spike the statistics get stale, and
+   * the planner chooses a walk of the order index through the whole not-ready head
+   * (measured: 3.6 ms versus 0.69 with fresh statistics). Needs table owner
+   * rights (or MAINTAIN in Postgres 17).
    */
   public async analyze(): Promise<void> {
     await runOutboxQuery('analyze', this._db, sql`ANALYZE ${this._table}`);
   }
 
-  /** Горизонт очистки базы и цена головы индекса захвата (`OutboxHorizon`). */
+  /** The database cleanup horizon and the cost of the claim index head (`OutboxHorizon`). */
   public async horizon(): Promise<OutboxHorizon> {
     return await readOutboxHorizon(this._db, this._table);
   }
 
-  /** DEAD по фильтру, старейшие первыми, — для разбора. Пустой фильтр — отказ (`OutboxDeadFilter`). */
+  /** DEAD by filter, oldest first, for triage. An empty filter is refused (`OutboxDeadFilter`). */
   public async deadLetters(
     filter: OutboxDeadFilter,
     limit: number = this.config.batchSize,
@@ -530,9 +533,9 @@ export class OutboxStore {
   }
 
   /**
-   * DEAD по фильтру — обратно в PENDING с нуля: попытки 0, причины нет, срок —
-   * `now`, захвата нет. До `limit` строк за вызов (меньше — больше нечего).
-   * Возвращает число возвращённых.
+   * DEAD by filter back to PENDING from scratch: attempts 0, no reason, the time is
+   * `now`, no claim. Up to `limit` rows per call (fewer means there is nothing more).
+   * Returns the number returned.
    */
   public async requeueDead(
     filter: OutboxDeadFilter,
@@ -556,7 +559,7 @@ export class OutboxStore {
     return outboxAffectedRows('requeueDead', result);
   }
 
-  /** DEAD по фильтру — удалить, до `limit` строк за вызов. Возвращает число удалённых. */
+  /** DEAD by filter: delete, up to `limit` rows per call. Returns the number deleted. */
   public async deleteDead(
     filter: OutboxDeadFilter,
     limit: number = this.config.pruneBatchSize,
@@ -576,11 +579,11 @@ export class OutboxStore {
   }
 
   /**
-   * Парсер времени драйвера pg отдаёт Date: время из базы разбирается и
-   * сравнивается (срок, перехват, DEAD). Потребитель, переопределивший его
-   * (`setTypeParser(1114, s => s)`), получает отказ с причиной ДО первого
-   * захвата. Успех запоминается на хранилище, отказ — нет (парсер могут
-   * вернуть). Зовёт сам `claimBatch`; на старте — чтобы упасть сразу.
+   * The pg driver time parser returns a Date: time from the database is parsed and
+   * compared (the deadline, the reclaim, DEAD). A consumer that overrode it
+   * (`setTypeParser(1114, s => s)`) gets a refusal with a reason BEFORE the first
+   * claim. Success is remembered on the store, failure is not (the parser may be
+   * restored). `claimBatch` calls it itself; on start, to fail at once.
    */
   public async checkTimeParser(): Promise<void> {
     if (this._timeParserChecked === null) {
@@ -595,7 +598,9 @@ export class OutboxStore {
         for (const column of ['naive', 'zoned']) {
           const value = decodeTimestamp(row[column], types.get(column));
           if (value === null || Number.isNaN(value.getTime())) {
-            throw new Error(`outbox: время ${column} из базы не разобралось в Date (${String(row[column])})`);
+            throw new Error(
+              `outbox: time ${column} from the database did not parse into a Date (${String(row[column])})`,
+            );
           }
         }
       })().catch((error: unknown) => {
@@ -607,9 +612,9 @@ export class OutboxStore {
   }
 
   /**
-   * Есть ли ещё доставленные старше `cutoff` — после запуска прунинга,
-   * упёршегося в потолок: «удалено ровно потолок» и «удалено всё» иначе не
-   * различить.
+   * Whether there are more delivered events older than `cutoff`, after a pruning run
+   * that hit the ceiling: "deleted exactly the ceiling" and "deleted everything" cannot be told apart
+   * otherwise.
    */
   public async hasPrunable(cutoff: Date): Promise<boolean> {
     const result = await runOutboxQuery(
@@ -623,11 +628,11 @@ export class OutboxStore {
   }
 
   /**
-   * Отметка повторов пачки одной инструкцией — только строки в НАШЕМ захвате
-   * (DISPATCHING и токен). Срок — `now + delayMs`: `COALESCE(now, колонка)`
-   * выводит тип параметра из колонки, и naive-таблица получает стенное время
-   * процесса, а `timestamptz` — момент, как у одиночной отметки. Возвращает id
-   * отмеченных.
+   * Marking the retries of a batch in one statement, only rows in OUR claim
+   * (DISPATCHING and the token). The time is `now + delayMs`: `COALESCE(now, column)`
+   * derives the parameter type from the column, and a naive table gets the wall time of the
+   * process, while `timestamptz` gets the moment, as with a single mark. Returns the ids
+   * marked.
    */
   private async _markRetries(
     operation: string,
@@ -665,15 +670,15 @@ export class OutboxStore {
   }
 
   private _reason(reason: string): string {
-    // NUL Postgres в text не принимает: отметка с ним падала, событие
-    // перехватывалось и падало на той же причине — петля без DEAD.
+    // Postgres does not accept NUL in text: a mark with it failed, the event
+    // was reclaimed and failed on the same reason: a loop without DEAD.
     return reason.replaceAll('\u0000', '').slice(0, this.config.lastErrorMaxLength);
   }
 
   /**
-   * Предел выборки — целое ≥ 0 для ЛЮБОГО значения, пришедшего в рантайме:
-   * NaN, отрицательное, дробь, строка, null — отказ, а не «без предела» и не
-   * округление (выборка без предела захватила бы или удалила всю таблицу).
+   * The selection limit is an integer ≥ 0 for ANY value that came at runtime:
+   * NaN, negative, a fraction, a string, null are refused, not "no limit" and not
+   * rounded (a selection without a limit would claim or delete the whole table).
    */
   private static _limit(method: string, limit: unknown): number {
     if (
@@ -683,7 +688,7 @@ export class OutboxStore {
       limit > POSTGRES_LIMIT.int4Max
     ) {
       throw new RangeError(
-        `outbox.${method}: limit — целое от 0 до ${POSTGRES_LIMIT.int4Max}, получено ${outboxValueText(limit)}`,
+        `outbox.${method}: limit — expected an integer from 0 to ${POSTGRES_LIMIT.int4Max}, got ${outboxValueText(limit)}`,
       );
     }
     return limit;

@@ -5,9 +5,9 @@ import { inboxNames } from './inbox-index-name';
 import type { InboxTableOptions } from './inbox-table-options.type';
 
 /**
- * DDL таблицы inbox для ручной миграции: PK `(consumer, message_id)` — он и
- * есть дедупликация, индекс `processed_at` — для прунинга. Инструкции
- * разделены `--> statement-breakpoint`, как в миграциях drizzle-kit.
+ * DDL of the inbox table for a manual migration: the PK `(consumer, message_id)` is the
+ * deduplication itself, the `processed_at` index is for pruning. Statements are
+ * separated by `--> statement-breakpoint`, as in drizzle-kit migrations.
  */
 export const inboxTableSql = (options: InboxTableOptions): string => {
   const names = inboxNames(options.name);

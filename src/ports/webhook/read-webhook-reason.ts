@@ -1,10 +1,10 @@
 import type { OutboxWebhookResponse } from './outbox-webhook-response.type';
 
 /**
- * Начало тела ответа вебхука для причины отказа — не больше `maxBytes`. Поток
- * читается до потолка и обрывается (`cancel` освобождает соединение агента):
- * `text()` держал бы в памяти ответ любого размера ради 200 знаков причины.
- * Без потока — `text()`. Отказ чтения — пустая строка: причина — код.
+ * The start of the webhook answer body for the failure reason, at most `maxBytes`. The stream
+ * is read up to the ceiling and cut off (`cancel` frees the agent's connection):
+ * `text()` would hold an answer of any size in memory for the sake of 200 characters of reason.
+ * Without a stream, `text()`. A read failure gives an empty string: the reason is the status code.
  */
 export const readWebhookReason = async (
   response: OutboxWebhookResponse,
@@ -27,7 +27,7 @@ export const readWebhookReason = async (
       size += value.byteLength;
     }
   } catch {
-    // Обрыв посреди тела: причина — то, что успели прочитать.
+    // Cut off in the middle of the body: the reason is what was read so far.
   } finally {
     await reader.cancel().catch(() => undefined);
   }

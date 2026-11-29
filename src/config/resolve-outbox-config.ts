@@ -15,18 +15,18 @@ import { integer } from './config-integer';
 import { oneOf } from './config-one-of';
 
 /**
- * Проверяет настройки и выводит окно перехвата залипшего захвата.
+ * Checks the settings and derives the reclaim window for a stuck claim.
  *
- * Окно обязано быть БОЛЬШЕ худшего прохода: отметки ставятся после всего
- * батча, а худший проход — ⌈batchSize / dispatchConcurrency⌉ волн по
- * `deliveryTimeoutMs` (8 × 20 с = 160 с по умолчанию). Окно меньше прохода —
- * соседняя реплика забирает ещё идущий батч и доставляет его второй раз (при
- * окне 60 с так и было). Окно намного больше — событие умершей реплики ждёт
- * возврата дольше нужного: размер окна и есть время возврата. Поэтому не
- * заданное окно — худший проход плюс запас на работу базы (снятие зависших,
- * захват, четыре инструкции отметок): большее из одной волны и
- * `reclaimMarginMs` (3 мин по умолчанию). Заданное проверяется в обе стороны:
- * не меньше прохода с запасом и не больше двух проходов с запасом.
+ * The window must be LARGER than the worst pass: marks are set after the whole
+ * batch, and the worst pass is ⌈batchSize / dispatchConcurrency⌉ waves of
+ * `deliveryTimeoutMs` (8 × 20 s = 160 s by default). A window smaller than a pass means
+ * a neighbouring replica takes a batch that is still running and delivers it a second time (with
+ * a 60 s window that is what happened). A much larger window means an event of a dead replica waits
+ * longer than needed to come back: the window size is the return time. So an unset
+ * window is the worst pass plus a margin for database work (releasing stuck ones,
+ * the claim, four mark statements): the larger of one wave and
+ * `reclaimMarginMs` (3 min by default). A set window is checked both ways:
+ * not less than a pass with the margin and not more than two passes with the margin.
  */
 export const resolveOutboxConfig = (options: OutboxOptions): OutboxConfig => {
   const value = <K extends keyof typeof OUTBOX_DEFAULTS>(key: K): number =>
@@ -41,7 +41,7 @@ export const resolveOutboxConfig = (options: OutboxOptions): OutboxConfig => {
   if (!Number.isFinite(backoffMultiplier) || backoffMultiplier < 1) {
     throw new OutboxConfigError(
       'backoffMultiplier',
-      `ожидалось число ≥ 1, получено ${outboxValueText(backoffMultiplier)}`,
+      `expected a number ≥ 1, got ${outboxValueText(backoffMultiplier)}`,
     );
   }
   const insertBatchSize = integer(
@@ -86,7 +86,7 @@ export const resolveOutboxConfig = (options: OutboxOptions): OutboxConfig => {
     pruneMaxBatchesPerRun: integer('pruneMaxBatchesPerRun', value('pruneMaxBatchesPerRun')),
     insertBatchSize,
     lastErrorMaxLength: integer('lastErrorMaxLength', value('lastErrorMaxLength')),
-    // jsonb держит до 255 МБ; потолок выше — не потолок.
+    // jsonb holds up to 255 MB; a higher ceiling is not a ceiling.
     maxPayloadBytes: integer('maxPayloadBytes', value('maxPayloadBytes'), 1, POSTGRES_LIMIT.maxJsonbBytes),
     reclaimMarginMs,
     notifyChannel:

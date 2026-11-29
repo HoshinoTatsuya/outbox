@@ -1,9 +1,9 @@
 import type { OutboxDelivery } from './outbox-delivery.type';
 
 /**
- * Обёртка доставки (`OutboxRelayDeps.around`): продолжить трейс события
- * (`delivery.traceparent` — родитель), поставить контекст логгера и т. п.
- * Обязана вызвать `deliver` ровно один раз и вернуть его исход: проглоченный
- * отказ релей всё равно засчитает отказом, а невызванная доставка — отказ.
+ * A delivery wrapper (`OutboxRelayDeps.around`): continue the event's trace
+ * (`delivery.traceparent` is the parent), set the logger context and so on.
+ * It must call `deliver` exactly once and return its outcome: a swallowed
+ * failure is still counted as a failure by the relay, and an uncalled delivery is a failure.
  */
 export type OutboxAroundDelivery = (delivery: OutboxDelivery, deliver: () => Promise<void>) => Promise<void>;

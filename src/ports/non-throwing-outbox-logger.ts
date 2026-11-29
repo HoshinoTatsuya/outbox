@@ -1,9 +1,9 @@
 import type { OutboxLogger } from '../types/outbox-logger.type';
 
 /**
- * Журнал потребителя, который не бросает. Бросок журнала внутри прохода
- * оборвал бы его после доставки, но до отметок: пачка осталась бы DISPATCHING
- * и через окно перехвата ушла бы получателю повторно — и так по кругу.
+ * The consumer's logger that does not throw. A logger throw inside a pass
+ * would cut it off after delivery but before the marks: the batch would stay DISPATCHING
+ * and after the reclaim window would go to the receiver again, and so on in a loop.
  */
 export function nonThrowingOutboxLogger(logger: OutboxLogger): OutboxLogger {
   return {
@@ -11,21 +11,21 @@ export function nonThrowingOutboxLogger(logger: OutboxLogger): OutboxLogger {
       try {
         logger.log(message);
       } catch {
-        // Сообщить некуда: журнал и есть канал сообщений.
+        // Nowhere to report: the logger is the reporting channel.
       }
     },
     warn: (message) => {
       try {
         logger.warn(message);
       } catch {
-        // Сообщить некуда: журнал и есть канал сообщений.
+        // Nowhere to report: the logger is the reporting channel.
       }
     },
     error: (message, error) => {
       try {
         logger.error(message, error);
       } catch {
-        // Сообщить некуда: журнал и есть канал сообщений.
+        // Nowhere to report: the logger is the reporting channel.
       }
     },
   };

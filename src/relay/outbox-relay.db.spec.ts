@@ -32,15 +32,15 @@ const NOW = new Date('2026-11-01T12:00:00.000Z');
 const at = (offsetMs: number): Date => new Date(NOW.getTime() + offsetMs);
 const OTHER_TYPE = 'test.other';
 const MERGED = 'test.merged';
-/** Потолок доставки в спеке — короткий: проверка потолка не ждёт 20 с. */
+/** The delivery ceiling in the spec is short: the ceiling check does not wait 20 s. */
 const CEILING_MS = 200;
 
 /**
- * Что проход релея оставляет в строке события — на настоящей базе: доставка,
- * провал, отсрочка, DEAD, REJECTED, слияние при доставке, потолок, опоздавшие
- * отметки, отказ базы. Часы — поддельные (`clock`), строки — с ними же.
+ * What a relay pass leaves in the event row, on a real database: delivery,
+ * failure, deferral, DEAD, REJECTED, coalescing on delivery, the ceiling, late
+ * marks, a database failure. The clock is fake (`clock`), and the rows use it too.
  */
-describeDb('OutboxRelay на настоящей базе', () => {
+describeDb('OutboxRelay on a real database', () => {
   let database: TestDatabase;
   let now: Date;
   let logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock };
@@ -108,8 +108,8 @@ describeDb('OutboxRelay на настоящей базе', () => {
     };
   });
 
-  it('доставка: PUBLISHED, причины нет, попытки не тронуты; порту — payload, события и сигнал', async () => {
-    await put(pending('e', { attempts: 2, lastError: 'прошлый отказ' }));
+  it('delivery: PUBLISHED, no reason, attempts untouched; the port gets the payload, the events and the signal', async () => {
+    await put(pending('e', { attempts: 2, lastError: 'previous failure' }));
     const before = rowOf(await read(), 'e');
     const seen: Array<{ delivery: OutboxDelivery; aborted: boolean }> = [];
     const { relay } = relayOf(async (delivery, { signal }) => {
@@ -144,11 +144,11 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(metrics.delivered.mock.calls).toEqual([[DEFAULT_TYPE, OUTBOX_DELIVERY_RESULT.published]]);
   });
 
-  it('отказ доставки: PENDING, попытка +1, причина — текст отказа, следующая попытка — через backoff', async () => {
+  it('a delivery failure: PENDING, attempt +1, the reason is the failure text, the next attempt after backoff', async () => {
     await put(pending('e', { attempts: 1 }));
     const before = rowOf(await read(), 'e');
     const { relay } = relayOf(async () => {
-      throw new Error('получатель ответил 500');
+      throw new Error('receiver answered 500');
     });
 
     const report = await relay.runOnce();
@@ -157,7 +157,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       ...before,
       status: OUTBOX_STATUS.pending,
       attempts: 2,
-      last_error: 'получатель ответил 500',
+      last_error: 'receiver answered 500',
       claimed_at: NOW,
       claimed_by: expect.any(String) as unknown as string,
       next_attempt_at: at(OUTBOX_DEFAULTS.backoffBaseMs * 2 + JITTER),
@@ -167,10 +167,10 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 
-  it('синхронный бросок доставки — тот же провал, проход не падает', async () => {
+  it('a synchronous delivery throw is the same failure, the pass does not crash', async () => {
     await put(pending('e'));
     const { relay } = relayOf(() => {
-      throw new Error('синхронно');
+      throw new Error('synchronously');
     });
 
     await relay.runOnce();
@@ -178,11 +178,11 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(rowOf(await read(), 'e')).toMatchObject({
       status: OUTBOX_STATUS.pending,
       attempts: 1,
-      last_error: 'синхронно',
+      last_error: 'synchronously',
     });
   });
 
-  it('отсрочка: PENDING без траты попытки; остальные события типа в проходе получателю не отправляются; тип на паузе до её конца', async () => {
+  it('deferral: PENDING without spending an attempt; other events of the type in the pass are not sent to the receiver; the type is paused until it ends', async () => {
     await put(
       pending('d1', { createdAt: at(-3_000) }),
       pending('d2', { createdAt: at(-2_000) }),
@@ -194,7 +194,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       async (delivery) => {
         calls.push(delivery.messages[0]?.aggregateId ?? '?');
         if (delivery.eventType === DEFAULT_TYPE && busy) {
-          throw new OutboxDeliveryDeferredError('очередь получателя полна');
+          throw new OutboxDeliveryDeferredError('receiver queue full');
         }
       },
       { dispatchConcurrency: 1 },
@@ -208,14 +208,14 @@ describeDb('OutboxRelay на настоящей базе', () => {
       expect(rowOf(rows, label)).toMatchObject({
         status: OUTBOX_STATUS.pending,
         attempts: 0,
-        last_error: 'очередь получателя полна',
+        last_error: 'receiver queue full',
         next_attempt_at: at(OUTBOX_DEFAULTS.backpressureDelayMs + JITTER),
       });
     }
     expect(rowOf(rows, 'o1').status).toBe(OUTBOX_STATUS.published);
     expect(first).toMatchObject({ deferred: 2, published: 1, pausedTypes: [DEFAULT_TYPE] });
 
-    // Пока пауза идёт, новые события типа не захватываются, хотя их срок настал; другие типы — да.
+    // While the pause runs, new events of the type are not claimed although their time has come; other types are.
     await put(
       pending('d3', { createdAt: at(-600), nextAttemptAt: NOW }),
       pending('o2', { createdAt: at(-500), eventType: OTHER_TYPE, nextAttemptAt: NOW }),
@@ -229,13 +229,13 @@ describeDb('OutboxRelay на настоящей базе', () => {
       d3: OUTBOX_STATUS.pending,
     });
 
-    // Пауза кончилась — тип снова захватывается (d1, d2 ещё ждут своего срока).
+    // The pause ended: the type is claimed again (d1, d2 still wait for their time).
     now = at(OUTBOX_DEFAULTS.backpressureDelayMs);
     const after = await relay.runOnce();
     expect({ calls: calls.slice(3), paused: after.pausedTypes }).toEqual({ calls: ['d3'], paused: [] });
   });
 
-  it('последняя попытка события старше срока: DEAD и одна запись журнала с причиной; моложе — повтор', async () => {
+  it('the last attempt of an event older than the lifetime: DEAD and one log entry with the reason; a younger one is retried', async () => {
     await put(
       pending('old', { attempts: 9, createdAt: at(-OUTBOX_DEFAULTS.deadAfterMs - 1) }),
       pending('young', { attempts: 9, createdAt: at(-OUTBOX_DEFAULTS.deadAfterMs + 60_000) }),
@@ -254,11 +254,11 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(report).toMatchObject({ dead: 1, failed: 1 });
     expect(logger.error).toHaveBeenCalledTimes(1);
     expect(String(logger.error.mock.calls[0]?.[0])).toBe(
-      `[outbox] событие ${rowOf(rows, 'old').id} (${DEFAULT_TYPE}) ушло в DEAD после 10 попыток: boom`,
+      `[outbox] event ${rowOf(rows, 'old').id} (${DEFAULT_TYPE}) went to DEAD after 10 attempts: boom`,
     );
   });
 
-  it('событие без обработчика (OutboxHandlers): провал с тратой попытки и причиной', async () => {
+  it('an event without a handler (OutboxHandlers): a failure that spends an attempt, with a reason', async () => {
     await put(pending('known'), pending('unknown', { eventType: 'test.nobody' }));
     const handled: unknown[] = [];
     const handlers = new OutboxHandlers().register(DEFAULT_TYPE, async (payload) => {
@@ -274,11 +274,11 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(rowOf(rows, 'unknown')).toMatchObject({
       status: OUTBOX_STATUS.pending,
       attempts: 1,
-      last_error: 'outbox: нет обработчика события test.nobody',
+      last_error: 'outbox: no handler for event test.nobody',
     });
   });
 
-  it('потолок: доставка, которая не ответит, — провал с причиной, сигнал прерван, проход не ждёт её; классификатор не спрашивается', async () => {
+  it('ceiling: a delivery that never answers is a failure with a reason, the signal is aborted, the pass does not wait for it; the classifier is not asked', async () => {
     await put(pending('e'));
     let signal: AbortSignal | undefined;
     const classify = jest.fn(() => OUTBOX_VERDICT.satisfied);
@@ -290,14 +290,14 @@ describeDb('OutboxRelay на настоящей базе', () => {
       {},
       { classify },
     );
-    // Получатель не ответит никогда: разрешившийся проход — уже доказательство,
-    // что сработал потолок, а зависание поймал бы таймаут теста.
+    // The receiver never answers: a pass that resolved is already the proof
+    // that the ceiling fired, and a hang would be caught by the test timeout.
     const report = await relay.runOnce();
 
     expect(rowOf(await read(), 'e')).toMatchObject({
       status: OUTBOX_STATUS.pending,
       attempts: 1,
-      last_error: `получатель события ${DEFAULT_TYPE} не ответил за ${CEILING_MS} мс`,
+      last_error: `the receiver of event ${DEFAULT_TYPE} did not answer within ${CEILING_MS} ms`,
     });
     expect({
       aborted: signal?.aborted,
@@ -310,9 +310,9 @@ describeDb('OutboxRelay на настоящей базе', () => {
     });
   });
 
-  it('опция rejected: вердикт reject — REJECTED сразу; без опции — обычный повтор', async () => {
+  it('the rejected option: the reject verdict gives REJECTED at once; without the option an ordinary retry', async () => {
     const reject: OutboxDeliveryPort = async () => {
-      throw new OutboxDeliveryRejectedError('домен невалиден');
+      throw new OutboxDeliveryRejectedError('invalid domain');
     };
     await put(pending('e'));
 
@@ -339,7 +339,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       with: {
         status: OUTBOX_STATUS.rejected,
         attempts: 1,
-        reason: 'домен невалиден',
+        reason: 'invalid domain',
         publishedAt: NOW,
         rejected: 1,
       },
@@ -350,17 +350,17 @@ describeDb('OutboxRelay на настоящей базе', () => {
     ]);
   });
 
-  it('классификатор: satisfied — доставлено; бросок классификатора — повтор', async () => {
+  it('classifier: satisfied is delivered; a classifier throw is a retry', async () => {
     await put(pending('satisfied', { createdAt: at(-2_000) }), pending('broken', { createdAt: at(-1_000) }));
     const { relay } = relayOf(
       async () => {
-        throw new Error('409 уже есть');
+        throw new Error('409 already exists');
       },
       {},
       {
         classify: (_error, delivery) => {
           if (delivery.aggregateId === 'broken') {
-            throw new Error('классификатор сломан');
+            throw new Error('classifier broken');
           }
           return OUTBOX_VERDICT.satisfied;
         },
@@ -377,7 +377,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(rowOf(rows, 'broken').attempts).toBe(1);
   });
 
-  it('слияние при доставке: события одного ключа — один запрос со слитым payload, исход — у всех', async () => {
+  it('coalescing on delivery: events of one key give one request with the merged payload, the outcome is shared by all', async () => {
     const merge = (a: unknown, b: unknown): unknown => ({
       links: [...(a as { links: string[] }).links, ...(b as { links: string[] }).links],
     });
@@ -392,7 +392,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       async (delivery) => {
         deliveries.push({ payload: delivery.payload, messages: delivery.messages.length });
         if (delivery.eventType === MERGED && fail) {
-          throw new Error('отказ группы');
+          throw new Error('group failure');
         }
       },
       { coalescing: { lockNamespace: 1, rules: { [MERGED]: { quietMs: 1_000, maxDelayMs: 2_000, merge } } } },
@@ -427,10 +427,10 @@ describeDb('OutboxRelay на настоящей базе', () => {
     ]);
   });
 
-  it('опоздавшая отметка: строку перехватили посреди доставки — итог перехватчика не тронут, отметка посчитана', async () => {
+  it('a late mark: the row was reclaimed in the middle of delivery, the reclaimer result is untouched, the mark is counted', async () => {
     await put(pending('e'));
     const { relay } = relayOf(async (delivery) => {
-      // «Соседняя реплика» перехватила строку, пока шла доставка.
+      // A "neighbouring replica" reclaimed the row while the delivery was running.
       await pool().query(`UPDATE ${TABLE} SET claimed_by = 'other-replica' WHERE id = $1`, [
         delivery.messages[0]?.id,
       ]);
@@ -447,7 +447,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 
-  it('отметки — по инструкции на вид исхода и изолированы: отказ одной не отменяет остальные, успех — первым', async () => {
+  it('marks are one statement per outcome kind and isolated: a failure of one does not cancel the others, success goes first', async () => {
     await put(
       pending('ok', { createdAt: at(-4_000) }),
       pending('f1', { createdAt: at(-3_000) }),
@@ -456,7 +456,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     );
     const { relay, store } = relayOf(async (delivery) => {
       if (delivery.aggregateId === 'later') {
-        throw new OutboxDeliveryDeferredError('занят');
+        throw new OutboxDeliveryDeferredError('busy');
       }
       if (delivery.aggregateId !== 'ok') {
         throw new Error('boom');
@@ -475,13 +475,13 @@ describeDb('OutboxRelay на настоящей базе', () => {
     });
     jest.spyOn(store, 'markFailedMany').mockImplementation(async (items) => {
       order.push(`failed:${items.length}`);
-      throw new Error('база моргнула');
+      throw new Error('database blinked');
     });
 
     const report = await relay.runOnce();
 
     const rows = await read();
-    // Одна инструкция на вид исхода, а не по запросу на событие.
+    // One statement per outcome kind, not a query per event.
     expect(order).toEqual(['published', 'deferred:1', 'failed:2']);
     expect({
       ok: rowOf(rows, 'ok').status,
@@ -492,7 +492,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       deferred: report.deferred,
     }).toEqual({
       ok: OUTBOX_STATUS.published,
-      // Отметка провалов упала целиком: события ждут перехвата, остальные исходы не задеты.
+      // The failure mark failed entirely: the events wait for a reclaim, the other outcomes are untouched.
       f1: OUTBOX_STATUS.dispatching,
       f2: OUTBOX_STATUS.dispatching,
       later: OUTBOX_STATUS.pending,
@@ -501,7 +501,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     });
   });
 
-  it('отказ базы: проход не падает, одна запись об отказе прохода с причиной Postgres', async () => {
+  it('a database failure: the pass does not crash, one entry about the pass failure with the Postgres reason', async () => {
     const { relay } = relayOf(async () => undefined);
     await pool().query(`ALTER TABLE ${TABLE} RENAME TO ${TABLE}_away`);
     let report: unknown;
@@ -514,11 +514,11 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(report).toMatchObject({ skipped: false, claimed: 0 });
     expect(logger.error).toHaveBeenCalledTimes(1);
     expect(String(logger.error.mock.calls[0]?.[0])).toBe(
-      `[outbox] проход релея не удался: relation "${TABLE}" does not exist`,
+      `[outbox] relay pass failed: relation "${TABLE}" does not exist`,
     );
   });
 
-  it('stop с дедлайном: зависшая доставка прервана, событие в PENDING без траты попытки', async () => {
+  it('stop with a deadline: a hung delivery is interrupted, the event goes to PENDING without spending an attempt', async () => {
     await put(pending('hung', { attempts: 2 }));
     const before = rowOf(await read(), 'hung');
     let aborted = false;
@@ -532,14 +532,14 @@ describeDb('OutboxRelay на настоящей базе', () => {
           aborted = true;
         });
         entered();
-        // Получатель, игнорирующий сигнал: не отвечает никогда.
+        // A receiver that ignores the signal: it never answers.
         await new Promise(() => undefined);
       },
       { deliveryTimeoutMs: 10_000 },
     );
     const pass = relay.runOnce();
     await inDelivery;
-    // Получатель сигнал игнорирует: вернувшиеся stop и проход — уже доказательство дедлайна.
+    // The receiver ignores the signal: stop and the pass returning is already the proof of the deadline.
     await relay.stop({ deadlineMs: 30 });
     const report = await pass;
 
@@ -547,14 +547,14 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(rowOf(await read(), 'hung')).toMatchObject({
       status: OUTBOX_STATUS.pending,
       attempts: before.attempts,
-      // Прерванное остановкой — в PENDING СРАЗУ: без паузы и без разброса
-      // (разброс — для отсрочек получателя, а не для своей остановки).
+      // Interrupted by the stop goes to PENDING AT ONCE: without a pause and without jitter
+      // (jitter is for receiver deferrals, not for our own stop).
       next_attempt_at: NOW,
     });
     expect(report).toMatchObject({ failed: 0, dead: 0 });
   });
 
-  it('stop с дедлайном, проход уложился — ничего не прерывается', async () => {
+  it('stop with a deadline, the pass fitted in: nothing is interrupted', async () => {
     await put(pending('fast'));
     const { relay } = relayOf(async () => undefined);
     const pass = relay.runOnce();
@@ -562,7 +562,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect((await pass).published).toBe(1);
   });
 
-  it('stop: неверный дедлайн — отказ', async () => {
+  it('stop: an invalid deadline is refused', async () => {
     await put(pending('x'));
     const { relay } = relayOf(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -572,17 +572,17 @@ describeDb('OutboxRelay на настоящей базе', () => {
     await pass;
   });
 
-  it('NUL в причине отказа вырезается: отметка проходит, а не падает вечно', async () => {
+  it('NUL in the failure reason is cut out: the mark succeeds instead of failing forever', async () => {
     await put(pending('nul'));
     const { relay } = relayOf(async () => {
-      throw new Error('битый\u0000ответ');
+      throw new Error('broken\u0000answer');
     });
     const report = await relay.runOnce();
     expect(report).toMatchObject({ failed: 1, markErrors: 0 });
-    expect(rowOf(await read(), 'nul').last_error).toBe('битыйответ');
+    expect(rowOf(await read(), 'nul').last_error).toBe('brokenanswer');
   });
 
-  it('single-flight: проход, начатый во время идущего, пропускается; stop ждёт идущий проход', async () => {
+  it('single-flight: a pass started during a running one is skipped; stop waits for the running pass', async () => {
     await put(pending('e'));
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
@@ -619,10 +619,10 @@ describeDb('OutboxRelay на настоящей базе', () => {
     });
   });
 
-  it('метрика бросает — доставка отмечена: пачка не остаётся DISPATCHING для повторной доставки', async () => {
+  it('a metric throws: the delivery is marked, the batch does not stay DISPATCHING for a repeated delivery', async () => {
     await put(pending('a'), pending('b'));
     metrics.delivered.mockImplementation(() => {
-      throw new Error('метка не зарегистрирована');
+      throw new Error('label not registered');
     });
     const deliveries: string[] = [];
     const { relay } = relayOf(async (delivery) => {
@@ -638,13 +638,13 @@ describeDb('OutboxRelay на настоящей базе', () => {
     ]);
     expect(report).toMatchObject({ published: 2 });
     expect(deliveries.sort()).toEqual(['a', 'b']);
-    // Отказ метрики — одна строка на метод, а не на каждый вызов.
-    expect(
-      logger.warn.mock.calls.filter(([line]) => String(line).includes('метрика delivered')),
-    ).toHaveLength(1);
+    // A metric failure gives one line per method, not per call.
+    expect(logger.warn.mock.calls.filter(([line]) => String(line).includes('metric delivered'))).toHaveLength(
+      1,
+    );
   });
 
-  it('метрика бросает НЕ ошибку (Object.create(null)) — обёртка не бросает сама, обе доставки отмечены', async () => {
+  it('a metric throws a NON-error (Object.create(null)): the wrapper does not throw itself, both deliveries are marked', async () => {
     await put(pending('a'), pending('b'));
     metrics.delivered.mockImplementation(() => {
       throw Object.create(null);
@@ -661,14 +661,14 @@ describeDb('OutboxRelay на настоящей базе', () => {
     }).toEqual({ published: 2, statuses: [OUTBOX_STATUS.published, OUTBOX_STATUS.published], passFailed: 0 });
   });
 
-  it('метрика слияния бросает до доставки — события всё равно доставлены и отмечены', async () => {
-    // Один агрегат: слияние при доставке группирует события одного ключа.
+  it('the coalescing metric throws before delivery: the events are still delivered and marked', async () => {
+    // One aggregate: coalescing on delivery groups the events of one key.
     await put(
       pending('m', { eventType: MERGED, createdAt: at(-3_000) }),
       pending('m', { eventType: MERGED, createdAt: at(-2_000) }),
     );
     metrics.coalesced.mockImplementation(() => {
-      throw new Error('метка не зарегистрирована');
+      throw new Error('label not registered');
     });
     const { relay } = relayOf(async () => undefined, {
       coalescing: {
@@ -690,20 +690,20 @@ describeDb('OutboxRelay на настоящей базе', () => {
       [MERGED],
     );
     expect(rows.map((row) => row.status)).toEqual([OUTBOX_STATUS.published, OUTBOX_STATUS.published]);
-    // Контроль фикстуры: слияние при доставке действительно было.
+    // Fixture control: coalescing on delivery really happened.
     expect(metrics.coalesced).toHaveBeenCalled();
   });
 
-  it('логгер бросает — проход не падает, доставка отмечена', async () => {
+  it('the logger throws: the pass does not crash, the delivery is marked', async () => {
     await put(pending('l'));
     logger.warn.mockImplementation(() => {
-      throw new Error('журнал недоступен');
+      throw new Error('logger unavailable');
     });
     logger.log.mockImplementation(() => {
-      throw new Error('журнал недоступен');
+      throw new Error('logger unavailable');
     });
     metrics.delivered.mockImplementation(() => {
-      throw new Error('метка не зарегистрирована');
+      throw new Error('label not registered');
     });
     const { relay } = relayOf(async () => undefined);
 
@@ -712,7 +712,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(rowOf(await read(), 'l').status).toBe(OUTBOX_STATUS.published);
   });
 
-  it('зависшая доставка, исчерпавшая попытки и срок, — в DEAD до захвата и без доставки', async () => {
+  it('a stuck delivery that exhausted attempts and lifetime goes to DEAD before the claim and without a delivery', async () => {
     const window = relayOf(async () => undefined).store.config.reclaimStuckAfterMs;
     const stuckAt = at(-window - 1);
     await put(
@@ -746,9 +746,9 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(rowOf(rows, 'crashes')).toMatchObject({
       status: OUTBOX_STATUS.dead,
       attempts: OUTBOX_DEFAULTS.maxAttempts,
-      last_error: expect.stringContaining('ни разу не дошла до отметки') as unknown as string,
+      last_error: expect.stringContaining('never reached a mark') as unknown as string,
     });
-    // Молодое и рано зависшее — перехвачены (попытка потрачена) и доставлены.
+    // The young one and the one stuck early are reclaimed (an attempt spent) and delivered.
     expect(rowOf(rows, 'young')).toMatchObject({
       status: OUTBOX_STATUS.published,
       attempts: OUTBOX_DEFAULTS.maxAttempts,
@@ -758,9 +758,9 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(report).toMatchObject({ dead: 1, published: 2 });
   });
 
-  it('событие, роняющее доставку, не перехватывается вечно: каждый перехват — попытка, в конце — DEAD', async () => {
+  it('an event that crashes the delivery is not reclaimed forever: each reclaim is an attempt, DEAD at the end', async () => {
     await put(pending('poison', { maxAttempts: 3, createdAt: at(-OUTBOX_DEFAULTS.deadAfterMs - 1) }));
-    // «Процесс падает» на событии: захват прошёл, отметки не было.
+    // "The process crashes" on the event: the claim happened, there was no mark.
     const { store } = relayOf(async () => undefined);
     for (let crash = 0; crash < 5; crash += 1) {
       await store.claimBatch(10, now);
@@ -773,7 +773,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(rowOf(await read(), 'poison')).toMatchObject({ status: OUTBOX_STATUS.dead, attempts: 3 });
   });
 
-  describe('проход «досуха»', () => {
+  describe('the "drain" pass', () => {
     const many = (count: number): Seed[] =>
       Array.from({ length: count }, (_, i) =>
         pending(`d-${String(i).padStart(3, '0')}`, { createdAt: at(-60_000 + i) }),
@@ -785,7 +785,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       return Object.fromEntries(rows.map((row) => [row.status, row.n]));
     };
 
-    it('полная пачка — следующий захват сразу; неполная — серия кончается: 25 событий при batch 10 — три прохода', async () => {
+    it('a full batch means the next claim at once; a partial one ends the series: 25 events with batch 10 give three passes', async () => {
       await put(...many(25));
       const { relay } = relayOf(async () => undefined, { batchSize: 10 });
 
@@ -795,7 +795,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       expect(await statuses()).toEqual({ [OUTBOX_STATUS.published]: 25 });
     });
 
-    it('бюджет 0 — один проход на тик; остаток ждёт следующего, итог говорит, что бюджет кончился', async () => {
+    it('budget 0 means one pass per tick; the rest waits for the next one, the result says the budget ran out', async () => {
       await put(...many(25));
       const { relay } = relayOf(async () => undefined, { batchSize: 10, drainBudgetMs: 0 });
 
@@ -805,9 +805,9 @@ describeDb('OutboxRelay на настоящей базе', () => {
       expect(await statuses()).toEqual({ [OUTBOX_STATUS.published]: 10, [OUTBOX_STATUS.pending]: 15 });
     });
 
-    it('бюджет по часам релея: серия кончается, как только он израсходован', async () => {
+    it('the budget follows the relay clock: the series ends as soon as it is spent', async () => {
       await put(...many(25));
-      // Каждое чтение часов сдвигает их на секунду: бюджет 2 с кончается после первого прохода.
+      // Each clock read moves it by a second: a budget of 2 s runs out after the first pass.
       let ticks = 0;
       const { relay } = relayOf(
         async () => undefined,
@@ -825,7 +825,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       expect(report).toMatchObject({ passes: 1, published: 10, budgetExhausted: true });
     });
 
-    it('stop посреди серии: идущий проход доигрывает отметки, следующий не начинается', async () => {
+    it('stop in the middle of a series: the running pass finishes the marks, the next one does not start', async () => {
       await put(...many(30));
       let release: () => void = () => undefined;
       const gate = new Promise<void>((resolve) => {
@@ -854,7 +854,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       expect(await statuses()).toEqual({ [OUTBOX_STATUS.published]: 10, [OUTBOX_STATUS.pending]: 20 });
     });
 
-    it('single-flight: второй вызов во время серии получает её итог, а не начинает свою', async () => {
+    it('single-flight: a second call during a series gets its result instead of starting its own', async () => {
       await put(...many(5));
       const { relay } = relayOf(async () => undefined, { batchSize: 10 });
 
@@ -865,7 +865,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     });
   });
 
-  it('stop с дедлайном: отметки, переставшие отвечать, держат остановку не дольше marksTimeoutMs', async () => {
+  it('stop with a deadline: marks that stopped answering hold the stop no longer than marksTimeoutMs', async () => {
     await put(pending('hung', { attempts: 2 }));
     let entered: () => void = () => undefined;
     const inDelivery = new Promise<void>((resolve) => {
@@ -878,7 +878,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       },
       { deliveryTimeoutMs: 10_000 },
     );
-    // База «замерзла» на отметке: ответа нет никогда.
+    // The database "froze" on a mark: there is never an answer.
     let markStarted = false;
     jest.spyOn(store, 'markDeferredMany').mockImplementation(() => {
       markStarted = true;
@@ -891,11 +891,11 @@ describeDb('OutboxRelay на настоящей базе', () => {
 
     expect(markStarted).toBe(true);
     expect(logger.warn.mock.calls.map(([text]) => String(text))).toContainEqual(
-      expect.stringContaining('отметки прохода не завершились за 30 мс'),
+      expect.stringContaining('the pass marks did not finish within 30 ms'),
     );
   });
 
-  it('stop: неверный потолок отметок — отказ', async () => {
+  it('stop: an invalid marks ceiling is refused', async () => {
     await put(pending('x'));
     const { relay } = relayOf(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -905,7 +905,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     await pass;
   });
 
-  it('отметки прохода — константа инструкций: 30 провалов и 30 отсрочек — по одной инструкции', async () => {
+  it('pass marks are a constant number of statements: 30 failures and 30 deferrals give one statement each', async () => {
     await put(
       ...Array.from({ length: 30 }, (_, i) => pending(`f${i}`, { createdAt: at(-60_000 + i) })),
       ...Array.from({ length: 30 }, (_, i) =>
@@ -914,9 +914,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
     );
     const { relay, store } = relayOf(
       async (delivery) => {
-        throw delivery.eventType === OTHER_TYPE
-          ? new OutboxDeliveryDeferredError('занят')
-          : new Error('boom');
+        throw delivery.eventType === OTHER_TYPE ? new OutboxDeliveryDeferredError('busy') : new Error('boom');
       },
       { batchSize: 60 },
     );
@@ -932,8 +930,8 @@ describeDb('OutboxRelay на настоящей базе', () => {
     expect(report).toMatchObject({ claimed: 60, failed: 30, deferred: 30, markErrors: 0, stale: 0 });
   });
 
-  describe('пробуждение (wakeup)', () => {
-    /** Источник, которым управляет проверка. */
+  describe('wakeup', () => {
+    /** A source the check controls. */
     const manualWakeup = () => {
       const listeners = new Set<() => void>();
       return {
@@ -952,7 +950,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       };
     };
 
-    it('пробуждение — проход сразу, без тика; stop отписывается', async () => {
+    it('a wakeup gives a pass at once, without a tick; stop unsubscribes', async () => {
       await put(pending('e'));
       const wakeup = manualWakeup();
       let delivered: () => void = () => undefined;
@@ -969,7 +967,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       expect(wakeup.listeners.size).toBe(0);
     });
 
-    it('пробуждение во время серии — ещё одна серия после неё: событие, записанное после захвата, не ждёт тика', async () => {
+    it('a wakeup during a series gives one more series after it: an event written after the claim does not wait for the tick', async () => {
       await put(pending('first'));
       const wakeup = manualWakeup();
       let release: () => void = () => undefined;
@@ -1010,7 +1008,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
 
       expect(seen).toEqual(['first', 'late']);
     });
-    it('пробуждение во время ОДИНОЧНОГО прохода (runOnce, не серия) — после него серия: пробуждение не теряется', async () => {
+    it('a wakeup during a SINGLE pass (runOnce, not a series) gives a series after it: the wakeup is not lost', async () => {
       await put(pending('first'));
       const wakeup = manualWakeup();
       let release: () => void = () => undefined;
@@ -1041,7 +1039,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       );
 
       relay.start(3_600_000);
-      // Тик старта ещё не пришёл: проход начат вручную.
+      // The start tick has not come yet: the pass is started by hand.
       const pass = relay.runOnce();
       await inDelivery;
       await put(pending('late'));
@@ -1055,8 +1053,8 @@ describeDb('OutboxRelay на настоящей базе', () => {
     });
   });
 
-  describe('обёртка доставки (around)', () => {
-    it('получает запрос с traceparent события; исход — исход доставки', async () => {
+  describe('delivery wrapper (around)', () => {
+    it('gets the request with the event traceparent; the outcome is the delivery outcome', async () => {
       await put(pending('ok'), pending('fail'));
       const seen: Array<[string, string | null]> = [];
       const { relay } = relayOf(
@@ -1083,7 +1081,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       expect(report).toMatchObject({ published: 1, failed: 1 });
     });
 
-    it('обёртка, проглотившая отказ, не делает его доставкой; не вызвавшая доставку — отказ', async () => {
+    it('a wrapper that swallowed a failure does not make it a delivery; one that did not call the delivery is a failure', async () => {
       await put(pending('swallowed'), pending('skipped'));
       const { relay } = relayOf(
         async () => {
@@ -1104,9 +1102,9 @@ describeDb('OutboxRelay на настоящей базе', () => {
       const rows = await read();
       expect(report).toMatchObject({ published: 0, failed: 2 });
       expect(rowOf(rows, 'swallowed').last_error).toBe('boom');
-      expect(rowOf(rows, 'skipped').last_error).toContain('around не вызвала доставку');
+      expect(rowOf(rows, 'skipped').last_error).toContain('around wrapper did not call the delivery');
     });
-    it('обёртка вызвала доставку дважды и ПРОБРОСИЛА отказ второго вызова — исход первого: доставлено, получатель один раз', async () => {
+    it('the wrapper called the delivery twice and RETHREW the second call failure: the first outcome wins, delivered, the receiver got it once', async () => {
       await put(pending('ok'));
       const calls: string[] = [];
       const { relay } = relayOf(
@@ -1131,7 +1129,7 @@ describeDb('OutboxRelay на настоящей базе', () => {
       expect(rowOf(await read(), 'ok').status).toBe(OUTBOX_STATUS.published);
     });
 
-    it('обёртка, вызвавшая доставку дважды (повтор внутри обёртки), — получателю уходит ОДНА доставка', async () => {
+    it('a wrapper that called the delivery twice (a retry inside the wrapper) sends ONE delivery to the receiver', async () => {
       await put(pending('ok'), pending('fail'));
       const calls: string[] = [];
       const second: string[] = [];
@@ -1160,19 +1158,19 @@ describeDb('OutboxRelay на настоящей базе', () => {
       expect(report).toMatchObject({ published: 1, failed: 1 });
       expect(rowOf(rows, 'fail').last_error).toBe('boom');
       expect(second).toEqual([
-        expect.stringContaining('ровно один раз'),
-        expect.stringContaining('ровно один раз'),
+        expect.stringContaining('exactly once'),
+        expect.stringContaining('exactly once'),
       ]);
     });
   });
 
-  it('start: неверный период — отказ; второй start — отказ', () => {
+  it('start: an invalid period is refused; a second start is refused', () => {
     const { relay } = relayOf(async () => undefined);
 
     expect(() => relay.start(0)).toThrow('pollIntervalMs');
     relay.start(60_000);
     try {
-      expect(() => relay.start(60_000)).toThrow('уже запущен');
+      expect(() => relay.start(60_000)).toThrow('already started');
     } finally {
       void relay.stop();
     }

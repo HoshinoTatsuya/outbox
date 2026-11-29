@@ -1,19 +1,19 @@
 /**
- * Какие DEAD выбрать (`deadLetters`, `requeueDead`, `deleteDead`). Условия
- * складываются через И. Пустой фильтр — отказ, а не «все»: разбор DEAD на
- * проде, где один пропущенный аргумент превращал бы «вернуть одно событие» в
- * «вернуть всё», — та самая ошибка, от которой ручной SQL не защищал. Все —
- * только явным `all: true`.
+ * Which DEAD to select (`deadLetters`, `requeueDead`, `deleteDead`). Conditions
+ * combine with AND. An empty filter is refused, not "all": DEAD triage in
+ * production, where one missing argument would turn "return one event" into
+ * "return everything", is exactly the mistake manual SQL did not protect from. All of them
+ * only with an explicit `all: true`.
  */
 export interface OutboxDeadFilter {
   readonly eventTypes?: readonly string[];
   readonly ids?: readonly string[];
-  /** `created_at` ≥ этого момента. */
+  /** `created_at` ≥ this moment. */
   readonly createdFrom?: Date;
-  /** `created_at` < этого момента. */
+  /** `created_at` < this moment. */
   readonly createdBefore?: Date;
-  /** Подстрока причины `last_error`. */
+  /** A substring of the `last_error` reason. */
   readonly errorContains?: string;
-  /** Все DEAD — только явно. */
+  /** All DEAD, only explicitly. */
   readonly all?: true;
 }

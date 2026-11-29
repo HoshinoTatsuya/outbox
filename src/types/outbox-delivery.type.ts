@@ -1,19 +1,19 @@
 import type { OutboxMessage } from './outbox-message.type';
 
 /**
- * Один запрос доставки. Обычно — одно событие; с опцией `coalescing` — все
- * события одного ключа из батча, слитые правилом: исход запроса разделяют все.
+ * One delivery request. Usually one event; with the `coalescing` option, all
+ * events of one key from the batch, merged by the rule: they all share the request outcome.
  */
 export interface OutboxDelivery {
   readonly eventType: string;
   readonly aggregateType: string;
   readonly aggregateId: string;
-  /** Payload события (или слитый payload группы). */
+  /** The event payload (or the merged payload of the group). */
   readonly payload: unknown;
-  /** События запроса в порядке `created_at`. */
+  /** Request events in `created_at` order. */
   readonly messages: readonly OutboxMessage[];
-  /** Заголовки первого события запроса (опция `headers`); нет — пустой объект. */
+  /** Headers of the first event of the request (the `headers` option); none means an empty object. */
   readonly headers: Readonly<Record<string, string>>;
-  /** `traceparent` первого события — родитель трейса доставки; нет — `null`. */
+  /** `traceparent` of the first event, the parent of the delivery trace; none means `null`. */
   readonly traceparent: string | null;
 }

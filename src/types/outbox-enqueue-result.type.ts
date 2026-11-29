@@ -1,7 +1,7 @@
-/** Итог записи: вставлено строк, влито событий в открытые окна слияния, пропущено повторов id. */
+/** Write result: rows inserted, events merged into open coalescing windows, id repeats skipped. */
 export interface OutboxEnqueueResult {
   readonly inserted: number;
   readonly merged: number;
-  /** События с заданным `id`, который уже записан: не записаны второй раз. */
+  /** Events with a given `id` that is already written: not written a second time. */
   readonly duplicates: number;
 }

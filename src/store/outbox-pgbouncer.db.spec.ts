@@ -11,7 +11,7 @@ import type { NewOutboxMessage } from '../types/new-outbox-message.type';
 import type { OutboxOptions } from '../types/outbox-options.type';
 import { OutboxStore } from './outbox-store';
 
-/** Адрес PgBouncer в transaction mode перед тем же Postgres (`scripts/with-pgbouncer.sh`). */
+/** The PgBouncer URL in transaction mode in front of the same Postgres (`scripts/with-pgbouncer.sh`). */
 const PG_POOLER_URL = process.env.PG_POOLER_URL;
 const describePooler = process.env.PG_TEST_URL && PG_POOLER_URL ? describe : describe.skip;
 
@@ -19,13 +19,13 @@ const TABLE = 'ob_pooler';
 const CHANNEL = 'ob_pooler_wake';
 
 /**
- * Через настоящий PgBouncer 1.26 в transaction mode с ОДНИМ серверным
- * соединением на базу и роль: всё сессионное (SET, advisory-блокировка уровня
- * сессии, LISTEN) уехало бы к следующему клиенту пулера. Доставка, порядок
- * агрегата, слияние, обслуживание и миграция индекса CONCURRENTLY обязаны
- * работать так же, как напрямую.
+ * Through a real PgBouncer 1.26 in transaction mode with ONE server
+ * connection per database and role: everything session-level (SET, a session-level advisory
+ * lock, LISTEN) would move to the next pooler client. Delivery, aggregate
+ * order, coalescing, maintenance and a CONCURRENTLY index migration must
+ * work the same as directly.
  */
-describePooler('OutboxStore через PgBouncer (transaction mode)', () => {
+describePooler('OutboxStore through PgBouncer (transaction mode)', () => {
   let database: TestDatabase;
   let pooler: Pool;
   let db: NodePgDatabase;
@@ -52,7 +52,7 @@ describePooler('OutboxStore через PgBouncer (transaction mode)', () => {
 
   beforeAll(async () => {
     database = await createTestDatabase();
-    // Та же база и роль приложения — но через пулер.
+    // The same database and application role, but through the pooler.
     const direct = new URL(database.url);
     const url = new URL(PG_POOLER_URL as string);
     url.username = direct.username;
@@ -81,7 +81,7 @@ describePooler('OutboxStore через PgBouncer (transaction mode)', () => {
     );
   });
 
-  it('фикстура не выродилась: клиенты действительно идут через пулер на одно серверное соединение', async () => {
+  it('the fixture did not degenerate: clients really go through the pooler to one server connection', async () => {
     const pids = await Promise.all(
       Array.from({ length: 6 }, async () => {
         const { rows } = await pooler.query<{ pid: number; port: number }>(
@@ -94,7 +94,7 @@ describePooler('OutboxStore через PgBouncer (transaction mode)', () => {
     expect(new Set(pids).size).toBe(1);
   });
 
-  it('три релея через пулер, порядок агрегата: каждое событие доставлено, внутри агрегата — по порядку записи', async () => {
+  it('three relays through the pooler, aggregate order: every event is delivered, within an aggregate in write order', async () => {
     const aggregates = Array.from({ length: 8 }, (_, i) => `agg-${i}`);
     const store = storeOf({ ordering: OUTBOX_ORDERING.aggregate, batchSize: 7 });
     for (let seq = 0; seq < 6; seq += 1) {
@@ -133,7 +133,7 @@ describePooler('OutboxStore через PgBouncer (transaction mode)', () => {
     );
   });
 
-  it('слияние через пулер: параллельные записи одного ключа — одно окно (блокировка уровня транзакции)', async () => {
+  it('coalescing through the pooler: parallel writes of one key give one window (a transaction-level lock)', async () => {
     const store = storeOf({
       coalescing: {
         lockNamespace: 7,
@@ -154,7 +154,7 @@ describePooler('OutboxStore через PgBouncer (transaction mode)', () => {
     }).toEqual({ inserted: 1, merged: 4, rows: [{ n: 1 }] });
   });
 
-  it('уведомление записи через пулер доходит до слушателя, подключённого напрямую', async () => {
+  it('a write notification through the pooler reaches a listener connected directly', async () => {
     const listener = new Client({ connectionString: database.url });
     await listener.connect();
     try {
@@ -166,13 +166,13 @@ describePooler('OutboxStore через PgBouncer (transaction mode)', () => {
 
       await db.transaction((tx) => store.enqueue(tx, [message('n', 0)]));
 
-      await expect(Promise.race([heard, pause(3_000).then(() => 'тишина')])).resolves.toBe(CHANNEL);
+      await expect(Promise.race([heard, pause(3_000).then(() => 'silence')])).resolves.toBe(CHANNEL);
     } finally {
       await listener.end();
     }
   });
 
-  it('миграция индекса CONCURRENTLY через пулер на живой таблице; checkIndexes видит его годным', async () => {
+  it('a CONCURRENTLY index migration through the pooler on a live table; checkIndexes sees it as usable', async () => {
     const store = storeOf();
     await database.pool.query(`DROP INDEX ${TABLE}_claim_order_idx`);
     await db.transaction((tx) => store.enqueue(tx, [message('live', 0)]));
@@ -195,7 +195,7 @@ describePooler('OutboxStore через PgBouncer (transaction mode)', () => {
     });
   });
 
-  it('обслуживание через пулер: снимок, разбор DEAD и прунинг', async () => {
+  it('maintenance through the pooler: snapshot, DEAD triage and pruning', async () => {
     const store = storeOf();
     await db.transaction((tx) => store.enqueue(tx, [message('a', 0), message('b', 0), message('c', 0)]));
     await database.pool.query(

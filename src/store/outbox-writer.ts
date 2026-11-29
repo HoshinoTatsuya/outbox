@@ -25,9 +25,9 @@ import { prepareOutboxMessage } from './prepare-outbox-message';
 import { runOutboxQuery } from './run-outbox-query';
 
 /**
- * Путь записи хранилища outbox: проверка новых событий, нарезка INSERT по
- * `insertBatchSize` и слияние по ключу в открытое окно (advisory-блокировка
- * ключа). Пишет в транзакцию ВЫЗЫВАЮЩЕГО; `OutboxStore.enqueue` — вход.
+ * The write path of the outbox store: checking new events, cutting the INSERT by
+ * `insertBatchSize` and coalescing by key into an open window (an advisory lock on the
+ * key). Writes into the CALLER'S transaction; `OutboxStore.enqueue` is the entry.
  */
 export class OutboxWriter {
   public constructor(
@@ -41,28 +41,28 @@ export class OutboxWriter {
     messages: readonly NewOutboxMessage[],
     now: Date = new Date(),
   ): Promise<OutboxEnqueueResult> {
-    // Тип это уже запрещает; рантайм — для JS, `as any` и исполнителя,
-    // собранного руками. Отказ до любого запроса, даже на пустом списке:
-    // ошибка вызова, а не данных.
+    // The type already forbids this; the runtime check is for JS, `as any` and an executor
+    // assembled by hand. Refused before any query, even on an empty list:
+    // it is a call mistake, not a data one.
     if (typeof (tx as { rollback?: unknown } | null)?.rollback !== 'function') {
       throw new TypeError(
-        'outbox.enqueue: нужна ТРАНЗАКЦИЯ вызывающего (db.transaction(tx => …)), а получена база без rollback(): ' +
-          'без транзакции событие не атомарно с записью, а блокировка слияния снимается сразу',
+        "outbox.enqueue: the caller's TRANSACTION is required (db.transaction(tx => …)), but got a database without rollback(): " +
+          'without a transaction the event is not atomic with the record, and the coalescing lock is released at once',
       );
     }
     if (messages.length === 0) {
       return { inserted: 0, merged: 0, duplicates: 0 };
     }
-    // Все проверки — до первого запроса: негодное событие в последней пачке
-    // иначе отказало бы после записанных первых. Слияние событий ВНУТРИ вызова
-    // (merge и потолок слитого payload) — тоже проверка: оно идёт в памяти.
+    // All checks come before the first query: an unusable event in the last batch
+    // would otherwise fail after the first ones were written. Coalescing events WITHIN a call
+    // (merge and the ceiling of the merged payload) is a check too: it happens in memory.
     const ambient = this.config.headers ? this._deps.headers?.() : undefined;
     const prepared = messages.map((message) => prepareOutboxMessage(this.config, message, now, ambient));
 
     const plain = prepared.filter((item) => this._ruleOf(item.message.eventType) === undefined);
     const anonymous = plain.filter((item) => item.message.id === undefined);
-    // Повтор id внутри вызова — как между вызовами (ON CONFLICT DO NOTHING):
-    // пишется ПЕРВОЕ событие.
+    // A repeated id within a call is like one between calls (ON CONFLICT DO NOTHING):
+    // the FIRST event is written.
     const byId = new Map<string, OutboxPrepared>();
     for (const item of plain) {
       const id = item.message.id;
@@ -85,8 +85,8 @@ export class OutboxWriter {
     }
     const inserted = anonymous.length + written + coalesced.inserted;
     if (this.config.notifyChannel !== null && inserted + coalesced.merged > 0) {
-      // Уйдёт при COMMIT вызывающего; откат — уведомления нет. Одинаковые
-      // уведомления одной транзакции Postgres сливает в одно.
+      // Goes out on the caller's COMMIT; on rollback there is no notification. Postgres merges
+      // identical notifications of one transaction into one.
       await runOutboxQuery('enqueue', tx, sql`SELECT pg_notify(${this.config.notifyChannel}, '')`);
     }
     return {
@@ -97,12 +97,12 @@ export class OutboxWriter {
   }
 
   /**
-   * Сводит входящие события одного ключа между собой — в памяти, до первого
-   * запроса: payload — через `merge`, срок — наибольший, `maxAttempts` —
-   * наибольший (у слитого события попыток не меньше, чем обещано любому из
-   * слитых), заголовки — первого. Ключ в памяти — через NUL (в полях его нет:
-   * отказ до записи), а не через настраиваемый разделитель: с разделителем
-   * внутри полей разные ключи склеивались бы, и событие терялось.
+   * Merges incoming events of one key with each other, in memory, before the first
+   * query: payload through `merge`, the time is the latest, `maxAttempts` is the
+   * largest (a merged event has no fewer attempts than promised to any of the
+   * merged ones), headers are the first one's. The key in memory is through NUL (the fields have none:
+   * refused before the write), not through the configurable separator: with the separator
+   * inside fields different keys would glue together, and an event would be lost.
    */
   private _groupCoalescing(items: readonly OutboxPrepared[]): CoalescingGroup[] {
     const incoming = new Map<string, CoalescingGroup>();
@@ -134,24 +134,24 @@ export class OutboxWriter {
   }
 
   /**
-   * Дописывает события в открытое окно своего ключа, а если окна нет —
-   * открывает его строкой с отправкой через `quietMs`.
+   * Appends events to the open window of their key, and if there is no window,
+   * opens it with a row sent after `quietMs`.
    *
-   * Открытое окно — PENDING того же ключа, ни разу не отправленное (ноль
-   * попыток, причины нет) и ещё не созревшее (`next_attempt_at > now`).
-   * Созревшее не трогаем: его в любой момент может забрать релей, а строка под
-   * нашей транзакцией заставила бы его ждать нашего COMMIT. Отправлявшееся —
-   * тоже: его payload уже уходил.
+   * An open window is a PENDING of the same key, never sent (zero
+   * attempts, no reason) and not yet ripe (`next_attempt_at > now`).
+   * A ripe one is not touched: the relay may take it at any moment, and a row under
+   * our transaction would make it wait for our COMMIT. One that was already sent is
+   * not touched either: its payload already went out.
    *
-   * Advisory-блокировка ключа до конца транзакции — единственное, что делает
-   * слияние верным при параллельных записях: без неё две транзакции одного
-   * ключа не видят незакоммиченных строк друг друга и обе открывают окно.
-   * Блокировки берутся ОДНИМ запросом в порядке id блокировки (по возрастанию
-   * числа: порядок строк ключей и порядок хэшей не совпадают, и встречные
-   * транзакции с общими ключами иначе могли бы сцепиться), окна ищутся пачками
-   * по `insertBatchSize` ключей, слияния пишутся одним UPDATE: N ключей — не
-   * 2N раундтрипов внутри чужой транзакции, а константа. Писать события стоит
-   * последним шагом транзакции: блокировка держится до COMMIT.
+   * The advisory lock on the key until the end of the transaction is the only thing that makes
+   * coalescing correct under parallel writes: without it two transactions of one
+   * key do not see each other's uncommitted rows and both open a window.
+   * Locks are taken in ONE query in lock id order (ascending
+   * number: the order of key strings and the order of hashes do not match, and opposing
+   * transactions with shared keys could otherwise deadlock), windows are looked up in batches
+   * of `insertBatchSize` keys, merges are written with one UPDATE: N keys are not
+   * 2N round trips inside someone else's transaction, but a constant. Writing events is best
+   * as the last step of the transaction: the lock is held until COMMIT.
    */
   private async _enqueueCoalescing(
     tx: OutboxExecutor,
@@ -164,8 +164,8 @@ export class OutboxWriter {
       await beforeWrites();
       return { inserted: 0, merged: 0 };
     }
-    // Разделитель — только для id блокировки (совпадение замков безвредно:
-    // два ключа подождут друг друга); ключи в памяти — через NUL.
+    // The separator is only for the lock id (a lock collision is harmless:
+    // two keys wait for each other); keys in memory go through NUL.
     const separator = coalescing.keySeparator ?? OUTBOX_COALESCING_DEFAULTS.keySeparator;
     let merged = groups.reduce((sum, group) => sum + group.mergedIn, 0);
     const memoryKey = coalescingMemoryKey;
@@ -184,8 +184,8 @@ export class OutboxWriter {
             FROM unnest(${sql.param(lockIds)}::int4[]) WITH ORDINALITY AS l(id, n)`,
     );
 
-    // Старейшее открытое окно ключа. Несколько окон бывает только от записи без
-    // слияния — новые события вливаются в первое, остальные доедут сами.
+    // The oldest open window of the key. Several windows happen only from writes without
+    // coalescing: new events merge into the first one, the rest get delivered on their own.
     const windows = new Map<string, OutboxMessage>();
     for (let i = 0; i < groups.length; i += this.config.insertBatchSize) {
       const chunk = groups.slice(i, i + this.config.insertBatchSize);
@@ -221,9 +221,9 @@ export class OutboxWriter {
         continue;
       }
       const rule = this._rule(group.message.eventType);
-      // Срок сдвигается на quietMs от последнего слияния, но не дальше
-      // потолка от создания окна и никогда не назад (часы реплик расходятся);
-      // `deliverAt` — нижняя граница.
+      // The time moves by quietMs from the last merge, but no further than
+      // the ceiling from the window creation and never backwards (replica clocks diverge);
+      // `deliverAt` is the lower bound.
       const deadline = window.createdAt.getTime() + rule.maxDelayMs;
       const nextAttemptAt = Math.max(
         window.nextAttemptAt.getTime(),
@@ -237,12 +237,12 @@ export class OutboxWriter {
         maxAttempts: group.maxAttempts,
       });
     }
-    // Слияние с окнами посчитано (merge и потолок payload проверены) — до
-    // любой записи вызова: отказ здесь не оставляет записанных обычных событий.
+    // Merging with windows is computed (merge and the payload ceiling are checked) before
+    // any write of the call: a failure here leaves no ordinary events written.
     await beforeWrites();
 
-    // Guard на случай, если окно увели между SELECT и UPDATE (созрело и
-    // захвачено): тогда сливать некуда — открываем новое. Решает RETURNING.
+    // A guard in case the window was taken away between SELECT and UPDATE (it ripened and
+    // was claimed): then there is nothing to merge into, so we open a new one. RETURNING decides.
     const mergedIds = new Set<string>();
     if (merges.length > 0) {
       const updated = await runOutboxQuery(
@@ -287,8 +287,8 @@ export class OutboxWriter {
   }
 
   /**
-   * INSERT пачками по `insertBatchSize`. `identified` — события со своим id:
-   * `ON CONFLICT (id) DO NOTHING`, итог — сколько записано (остальные — повторы).
+   * INSERT in batches of `insertBatchSize`. `identified` are events with their own id:
+   * `ON CONFLICT (id) DO NOTHING`, the result is how many were written (the rest are repeats).
    */
   private async _insert(
     tx: OutboxExecutor,
@@ -330,7 +330,7 @@ export class OutboxWriter {
   private _rule(eventType: string): OutboxCoalescingRule {
     const rule = this._ruleOf(eventType);
     if (rule === undefined) {
-      throw new Error(`outbox: нет правила слияния для ${eventType}`);
+      throw new Error(`outbox: no coalescing rule for ${eventType}`);
     }
     return rule;
   }

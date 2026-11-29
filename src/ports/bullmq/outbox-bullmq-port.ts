@@ -3,17 +3,17 @@ import { outboxDeliveryKey } from '../delivery-key';
 import type { OutboxBullmqPortOptions } from './outbox-bullmq-port-options.type';
 
 /**
- * Порт «outbox → очередь BullMQ»: событие становится задачей с `jobId` = ключ
- * доставки. Повторная доставка того же события (отметка не прошла, перехват)
- * не создаёт вторую задачу: BullMQ возвращает существующую с тем же id.
+ * The "outbox → BullMQ queue" port: an event becomes a job with `jobId` = the delivery
+ * key. A repeated delivery of the same event (a mark failed, a reclaim)
+ * does not create a second job: BullMQ returns the existing one with the same id.
  *
- * Обратная сторона той же дедупликации: задача, оставшаяся в очереди после
- * провала (`removeOnFail` с хранением), блокирует повторную постановку — повтор
- * события тихо вернёт упавшую задачу. Повторы после передачи в очередь — забота
- * очереди (`attempts`/`backoff` в `jobOptions`), а не outbox.
+ * The other side of the same deduplication: a job left in the queue after a
+ * failure (`removeOnFail` with retention) blocks re-adding: a repeat of the
+ * event quietly returns the failed job. Retries after handing over to the queue are the
+ * queue's business (`attempts`/`backoff` in `jobOptions`), not outbox's.
  *
- * Отказ `add` (Redis недоступен) — обычный повтор outbox. Сигнал потолка
- * `add` не прерывает (BullMQ его не принимает) — проход по потолку его не ждёт.
+ * An `add` failure (Redis unavailable) is an ordinary outbox retry. The ceiling signal
+ * does not interrupt `add` (BullMQ does not accept it): a pass at the ceiling does not wait for it.
  */
 export const outboxBullmqPort = (options: OutboxBullmqPortOptions): OutboxDeliveryPort => {
   return async (delivery) => {

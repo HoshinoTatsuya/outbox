@@ -4,18 +4,18 @@ import type { OutboxQueryResult } from '../types/outbox-executor.type';
 import type { OutboxMessage } from '../types/outbox-message.type';
 import type { OutboxStatus } from '../types/outbox-status.type';
 
-/** Строка таблицы, как её отдаёт драйвер (имена колонок базы). */
+/** A table row as the driver returns it (database column names). */
 type RawRow = Record<string, unknown>;
 
 /**
- * Время из ответа → Date. drizzle над node-postgres отдаёт timestamp СТРОКОЙ
- * (он отключает парсер драйвера), поэтому разбор — парсером самого драйвера по
- * типу поля: naive `timestamp` — как МЕСТНОЕ время процесса, `timestamptz` — со
- * смещением. Тот же парсер, что у драйвера, а не своя регулярка: совпадение
- * обязано быть буквальным, включая усечение микросекунд.
+ * Time from the answer → Date. drizzle over node-postgres returns timestamp as a STRING
+ * (it disables the driver parser), so parsing uses the driver's own parser by
+ * field type: naive `timestamp` as the LOCAL time of the process, `timestamptz` with
+ * the offset. The same parser as the driver's, not a custom regex: the match
+ * must be literal, including the truncation of microseconds.
  *
- * `±infinity` парсер отдаёт ЧИСЛОМ, а объявленный тип обещает Date: число
- * уронило бы читателя на `.getTime()`. Оно оборачивается в Date (Invalid Date).
+ * The parser returns `±infinity` as a NUMBER, while the declared type promises Date: a number
+ * would crash the reader on `.getTime()`. It is wrapped into a Date (Invalid Date).
  */
 export const decodeTimestamp = (value: unknown, dataTypeID: number | undefined): Date | null => {
   if (value === null || value === undefined) {
@@ -27,29 +27,29 @@ export const decodeTimestamp = (value: unknown, dataTypeID: number | undefined):
   const parsed: unknown =
     typeof value === 'string' ? types.getTypeParser(dataTypeID ?? types.builtins.TIMESTAMP)(value) : value;
   if (typeof parsed === 'string') {
-    // Парсер времени драйвера переопределён потребителем (`setTypeParser(1114,
-    // s => s)`): строка вместо Date. `new Date(Number(строка))` дал бы Invalid
-    // Date молча, и сравнения сроков стали бы ложными — отказ с причиной.
+    // The driver time parser was overridden by the consumer (`setTypeParser(1114,
+    // s => s)`): a string instead of a Date. `new Date(Number(string))` would give Invalid
+    // Date silently, and deadline comparisons would become false: refuse with a reason.
     throw new Error(
-      `outbox: время пришло строкой «${parsed}» — парсер типа ${String(dataTypeID)} в pg переопределён; ` +
-        'outbox ждёт Date от парсера драйвера по умолчанию',
+      `outbox: time came as the string "${parsed}"; the pg parser of type ${String(dataTypeID)} is overridden; ` +
+        'outbox expects a Date from the default driver parser',
     );
   }
   return parsed instanceof Date ? parsed : new Date(Number(parsed));
 };
 
-/** Тип поля ответа по имени колонки. */
+/** The answer field type by column name. */
 export const fieldTypes = (result: OutboxQueryResult): Map<string, number> =>
   new Map((result.fields ?? []).map((field) => [field.name, field.dataTypeID]));
 
 const required = (value: Date | null, column: string): Date => {
   if (value === null) {
-    throw new Error(`outbox: колонка ${column} пришла NULL`);
+    throw new Error(`outbox: column ${column} came as NULL`);
   }
   return value;
 };
 
-/** Строка ответа → событие. payload — как разобрал драйвер, ОДИН раз. */
+/** An answer row → an event. The payload is as the driver parsed it, ONCE. */
 export const decodeOutboxRow = (raw: RawRow, types: Map<string, number>): OutboxMessage => {
   const at = (column: string): Date | null => decodeTimestamp(raw[column], types.get(column));
   return {

@@ -3,7 +3,7 @@ import { OutboxDeliveryDeferredError } from '../errors/outbox-delivery-deferred.
 import { OutboxDeliveryRejectedError } from '../errors/outbox-delivery-rejected.error';
 import { defaultOutboxClassifier } from './default-outbox-classifier';
 
-/** Вторая копия модуля ошибок — как пакет outbox другой версии у порта доставки. */
+/** A second copy of the errors module, like an outbox package of another version at the delivery port. */
 const foreignCopy = <T extends object>(path: string): T => {
   let loaded: T | undefined;
   jest.isolateModules(() => {
@@ -12,19 +12,19 @@ const foreignCopy = <T extends object>(path: string): T => {
   return loaded as T;
 };
 
-describe('defaultOutboxClassifier: распознавание по метке, а не instanceof', () => {
-  it('отсрочка и отказ из ДРУГОЙ копии пакета — defer и reject, а не retry', () => {
+describe('defaultOutboxClassifier: recognition by the mark, not instanceof', () => {
+  it('a deferral and a refusal from ANOTHER copy of the package give defer and reject, not retry', () => {
     const { OutboxDeliveryDeferredError: ForeignDeferred } = foreignCopy<{
       OutboxDeliveryDeferredError: typeof OutboxDeliveryDeferredError;
     }>('../errors/outbox-delivery-deferred.error');
     const { OutboxDeliveryRejectedError: ForeignRejected } = foreignCopy<{
       OutboxDeliveryRejectedError: typeof OutboxDeliveryRejectedError;
     }>('../errors/outbox-delivery-rejected.error');
-    const deferred = new ForeignDeferred('очередь полна');
-    const rejected = new ForeignRejected('неверный payload');
+    const deferred = new ForeignDeferred('queue full');
+    const rejected = new ForeignRejected('invalid payload');
 
     expect({
-      // Контроль фикстуры: копия действительно другая.
+      // Fixture control: the copy really is different.
       foreign: [
         ForeignDeferred !== OutboxDeliveryDeferredError,
         ForeignRejected !== OutboxDeliveryRejectedError,
@@ -41,12 +41,12 @@ describe('defaultOutboxClassifier: распознавание по метке, �
     });
   });
 
-  it('свои классы — как раньше; прочее, null, Object.create(null) и бросающий Proxy — retry', () => {
+  it('own classes as before; anything else, null, Object.create(null) and a throwing Proxy give retry', () => {
     const hostile = new Proxy(
       {},
       {
         get: () => {
-          throw new Error('ловушка');
+          throw new Error('trap');
         },
       },
     );
@@ -58,7 +58,7 @@ describe('defaultOutboxClassifier: распознавание по метке, �
       defaultOutboxClassifier(null),
       defaultOutboxClassifier(Object.create(null)),
       defaultOutboxClassifier(hostile),
-      // Имя без метки — не признак: совпадение имени у чужого класса не делает его отказом.
+      // A name without the mark is not a sign: a matching name on a foreign class does not make it a refusal.
       defaultOutboxClassifier(Object.assign(new Error('x'), { name: 'OutboxDeliveryRejectedError' })),
     ]).toEqual([
       OUTBOX_VERDICT.defer,

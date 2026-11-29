@@ -5,26 +5,26 @@ import type { OutboxConfig } from '../types/outbox-config.type';
 import type { OutboxClaimQueryInput } from './outbox-claim-query-input.type';
 
 /**
- * Одна инструкция захвата: кандидаты `FOR UPDATE SKIP LOCKED` (CTE
- * `MATERIALIZED` — подзапрос с LIMIT обязан выполниться один раз), пометка
- * DISPATCHING с токеном захвата, `RETURNING`. Перехват DISPATCHING тратит
- * попытку. Порядок и справедливость (`ordering`, `fairness`) меняют только
- * выбор кандидатов.
+ * One claim statement: candidates `FOR UPDATE SKIP LOCKED` (the CTE is
+ * `MATERIALIZED`: the subquery with LIMIT must run once), marking
+ * DISPATCHING with the claim token, `RETURNING`. A reclaim of DISPATCHING spends
+ * an attempt. Order and fairness (`ordering`, `fairness`) change only the
+ * choice of candidates.
  */
 export const outboxClaimQuery = (
   config: Pick<OutboxConfig, 'ordering' | 'fairness'>,
   input: OutboxClaimQueryInput,
 ): SQL => {
-  /** Строка `c` готова к захвату: PENDING, чей срок настал, или DISPATCHING старше окна перехвата. */
+  /** Row `c` is ready to claim: PENDING whose time has come, or DISPATCHING older than the reclaim window. */
   const ready = (): SQL =>
     sql`((c.status = ${OUTBOX_STATUS.pending} AND c.next_attempt_at <= ${input.now})
           OR (c.status = ${OUTBOX_STATUS.dispatching} AND c.claimed_at <= ${input.stuckBefore}))
          AND c.event_type <> ALL(${sql.param([...input.excludeEventTypes])}::varchar[])`;
 
   /**
-   * FIFO агрегата: у строки нет более раннего недоставленного события того же
-   * агрегата. Раннее в доставке или на повторе держит следующие — иначе
-   * событие на backoff обгоняли бы поздние. Индекс `aggregateOrder`.
+   * Aggregate FIFO: the row has no earlier undelivered event of the same
+   * aggregate. An earlier one being delivered or retried holds the following ones; otherwise
+   * events on backoff would be overtaken by later ones. The `aggregateOrder` index.
    */
   const firstOfAggregate = (): SQL =>
     sql` AND NOT EXISTS (
@@ -34,23 +34,23 @@ export const outboxClaimQuery = (
               AND (o.created_at, o.id) < (c.created_at, c.id))`;
 
   /**
-   * Кандидаты по кругу между `aggregate_type`: пропуск по индексу через
-   * различные значения (рекурсия — по одному индексному спуску на значение),
-   * у каждого — его старейшие готовые, затем пачка набирается первыми каждого,
-   * вторыми и т. д. Цена — спуск на каждое значение с недоставленными, поэтому
-   * опция для десятков-сотен значений, а не миллионов.
+   * Candidates in a round robin between `aggregate_type`: an index skip scan through
+   * distinct values (recursion: one index descent per value),
+   * each with its oldest ready ones, then the batch is filled with the first of each,
+   * the second ones and so on. The cost is a descent per value with undelivered events, so
+   * the option is for tens to hundreds of values, not millions.
    *
-   * Реплики захватывают одновременно, а выбор `picks` блокировок не видит:
-   * вторая реплика выбирает те же строки, что первая уже держит. Поэтому
-   * `LIMIT` стоит ПОСЛЕ `SKIP LOCKED` (`fair`: занятые пропускаются, и в пачку
-   * идут следующие по кругу), а нехватку добирает `rest` — свободные в обычном
-   * порядке захвата, кроме уже взятых. `rest` идёт, только если часть `picks`
-   * оказалась занята: иначе в `picks` уже все готовые строки (каждый тип
-   * недобрал до предела), и обход индекса порядка на пустом опросе был бы
-   * лишним. Без этого вторая реплика получала
-   * пустую пачку при тысячах готовых: справедливость под конкуренцией
-   * ослабевает до «сначала по кругу, остаток — по порядку», но не отнимает
-   * пропускную способность.
+   * Replicas claim at the same time, and the `picks` choice does not see locks:
+   * the second replica picks the same rows the first one already holds. So
+   * `LIMIT` stands AFTER `SKIP LOCKED` (`fair`: locked ones are skipped, and the batch
+   * gets the next ones in the round), and `rest` fills the shortfall with free ones in the ordinary
+   * claim order, except those already taken. `rest` runs only if part of `picks`
+   * turned out locked: otherwise `picks` already has all ready rows (each type
+   * fell short of the limit), and walking the order index on an empty poll would be
+   * wasted. Without this the second replica got
+   * an empty batch with thousands ready: fairness under contention
+   * weakens to "first in a round, the rest in order", but does not take away
+   * throughput.
    */
   const fairCandidates = (filter: SQL): SQL =>
     sql`WITH RECURSIVE kinds AS (

@@ -1,14 +1,14 @@
 import { OutboxDatabaseError } from './outbox-database.error';
 import { outboxValueText } from './outbox-value-text';
 
-/** Обёртка drizzle над отказом драйвера: несёт SQL и параметры, причина — в `cause`. */
+/** The drizzle wrapper around a driver failure: carries the SQL and parameters, the reason is in `cause`. */
 const isQueryWrapper = (error: unknown): error is { cause: unknown } =>
   error instanceof Error && 'query' in error && 'params' in error && error.cause !== undefined;
 
 /**
- * Отказ запроса → `OutboxDatabaseError` с причиной Postgres в `message`.
- * Обёртка drizzle (`DrizzleQueryError`) снимается по форме, а не `instanceof`:
- * копий drizzle-orm в монорепозитории может быть две.
+ * A query failure → `OutboxDatabaseError` with the Postgres reason in `message`.
+ * The drizzle wrapper (`DrizzleQueryError`) is removed by shape, not by `instanceof`:
+ * a monorepo can have two copies of drizzle-orm.
  */
 export const asOutboxDatabaseError = (operation: string, error: unknown): OutboxDatabaseError => {
   let reason: unknown = error;

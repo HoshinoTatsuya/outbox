@@ -18,7 +18,7 @@ void runOutboxDeadCli(process.argv.slice(2), {
     process.exitCode = code;
   },
   (error: unknown) => {
-    // Страховка: отказ, не ставший кодом, — код 1 и причина, а не необработанный отказ.
+    // Safety net: a failure that did not become a code gives code 1 and the reason, not an unhandled rejection.
     process.stderr.write(`outbox-dead: ${outboxErrorText(error)}\n`);
     process.exitCode = 1;
   },

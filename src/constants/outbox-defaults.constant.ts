@@ -1,77 +1,77 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Миллисекунд в секунде, минуте, часе и сутках — для читаемых значений ниже. */
+/** Milliseconds in a second, minute, hour and day, for readable values below. */
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 /**
- * Значения настроек по умолчанию. Выведены замерами и разборами отказов (ниже —
- * почему каждое); окно перехвата здесь НЕ живёт — оно выводится из потолка
- * доставки (`resolveOutboxConfig`).
+ * Default setting values. Derived from measurements and failure analyses (below is
+ * why each one); the reclaim window does NOT live here: it is derived from the delivery
+ * ceiling (`resolveOutboxConfig`).
  */
 export const OUTBOX_DEFAULTS = {
-  /** Событий за один проход. */
+  /** Events per pass. */
   batchSize: 200,
   /**
-   * Бюджет серии проходов «досуха» за один тик релея: пока пачка полная,
-   * следующий захват — сразу, но не дольше этого. Без серии потолок релея —
-   * `batchSize / pollIntervalMs` (100 событий/с при 200 и 2 с). `0` — один
-   * проход на тик.
+   * Budget of a series of "drain" passes in one relay tick: while the batch is full,
+   * the next claim happens at once, but no longer than this. Without the series the relay ceiling is
+   * `batchSize / pollIntervalMs` (100 events/s at 200 and 2 s). `0` means one
+   * pass per tick.
    */
   drainBudgetMs: 10 * SECOND,
-  /** Одновременных доставок за проход (скользящее окно, а не чанки). */
+  /** Concurrent deliveries per pass (a sliding window, not chunks). */
   dispatchConcurrency: 25,
-  /** Попыток до DEAD — вместе с `deadAfterMs`: DEAD, когда исчерпаны ОБА. */
+  /** Attempts before DEAD, together with `deadAfterMs`: DEAD when BOTH are exhausted. */
   maxAttempts: 10,
   /**
-   * Срок жизни до DEAD, сколько бы попыток ни ушло. DEAD на 10-й попытке
-   * наступает через ~31 мин backoff'ов, то есть любой простой получателя
-   * дольше получаса уводил бы бэклог в DEAD, а отказ транспорта от отказа
-   * самого события по ответу не отличить. Сутки переживают простой; цена
-   * отравленного события — ~150 лишних попыток. 0 — DEAD по одним попыткам.
+   * Lifetime before DEAD, however many attempts were spent. DEAD at the 10th attempt
+   * comes after ~31 min of backoffs, so any receiver outage
+   * longer than half an hour would send the backlog to DEAD, and a transport failure cannot be told
+   * apart from a failure of the event itself by the answer. A day survives an outage; the cost of
+   * a poisoned event is ~150 extra attempts. 0 means DEAD by attempts alone.
    */
   deadAfterMs: DAY,
   /**
-   * Потолок ожидания доставки одного запроса. Без него ответ, который не
-   * придёт, держит проход, а single-flight — всю доставку процесса до
-   * рестарта. Исход — обычный провал с backoff.
+   * Delivery wait ceiling for one request. Without it an answer that never
+   * comes holds the pass, and single-flight holds all delivery of the process until
+   * a restart. The outcome is an ordinary failure with backoff.
    */
   deliveryTimeoutMs: 20 * SECOND,
-  /** База экспоненциального backoff и потолок jitter. */
+  /** Exponential backoff base and the jitter ceiling. */
   backoffBaseMs: 5 * SECOND,
-  /** Крышка backoff (jitter добавляется сверху). */
+  /** Backoff cap (jitter is added on top). */
   backoffMaxMs: 10 * MINUTE,
-  /** Пауза растёт вдвое с каждой попыткой. */
+  /** The pause doubles with each attempt. */
   backoffMultiplier: 2,
   /**
-   * Пауза после отказа «повторите позже»: попытка не тратится, тип события до
-   * конца паузы не захватывается. Проба стоит не больше `dispatchConcurrency`
-   * отказов раз в 30 с, после разгрузки доставка возобновляется в те же 30 с.
+   * The pause after a "retry later" refusal: the attempt is not spent, the event type is not
+   * claimed until the pause ends. The probe costs at most `dispatchConcurrency`
+   * refusals every 30 s; after the load drops, delivery resumes within the same 30 s.
    */
   backpressureDelayMs: 30 * SECOND,
-  /** Сколько держим PUBLISHED и REJECTED до удаления (окно на разбор). */
+  /** How long PUBLISHED and REJECTED are kept before deletion (a window for triage). */
   publishedRetentionMs: 3 * DAY,
-  /** Строк за один DELETE прунинга. */
+  /** Rows per pruning DELETE. */
   pruneBatchSize: 5_000,
-  /** Потолок DELETE за один запуск прунинга. */
+  /** DELETE ceiling for one pruning run. */
   pruneMaxBatchesPerRun: 20,
-  /** Строк в одном INSERT: 13 параметров × 500 = 6 500, ниже предела протокола. */
+  /** Rows in one INSERT: 13 parameters × 500 = 6,500, below the protocol limit. */
   insertBatchSize: 500,
-  /** Длиннее — текст отказа в `last_error` обрезается. */
+  /** Longer failure texts are truncated in `last_error`. */
   lastErrorMaxLength: 1_000,
   /**
-   * Потолок payload в байтах JSON — отказ до записи. Без потолка событие на
-   * десятки мегабайт проходит INSERT, а потом каждый захват тянет его в память
-   * релея вместе с пачкой.
+   * Payload ceiling in JSON bytes, refused before the write. Without a ceiling an event of
+   * tens of megabytes passes the INSERT, and then every claim pulls it into the relay memory
+   * together with the batch.
    */
   maxPayloadBytes: 1_048_576,
   /**
-   * Нижний запас окна перехвата сверх худшего прохода: на снятие зависших,
-   * захват и отметки (4 инструкции на пачку). Выведенное окно — худший проход
-   * плюс большее из `deliveryTimeoutMs` и запаса: при коротком потолке
-   * доставки одной его волны на работу базы не хватает.
+   * Lower margin of the reclaim window above the worst pass: for releasing stuck ones,
+   * the claim and the marks (4 statements per batch). The derived window is the worst pass
+   * plus the larger of `deliveryTimeoutMs` and the margin: with a short delivery
+   * ceiling, one wave of it is not enough for the database work.
    */
   reclaimMarginMs: 10 * SECOND,
 } as const;

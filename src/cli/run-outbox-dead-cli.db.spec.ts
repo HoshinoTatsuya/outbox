@@ -13,7 +13,7 @@ import { runOutboxDeadCli } from './run-outbox-dead-cli';
 
 const TABLE = 'ob_cli';
 
-/** CLI DEAD против настоящей базы: адрес — из окружения, изменения — только с --yes. */
+/** The DEAD CLI against a real database: the URL comes from the environment, changes only with --yes. */
 describeDb('outbox-dead', () => {
   let database: TestDatabase;
 
@@ -76,7 +76,7 @@ describeDb('outbox-dead', () => {
       ).rows.map((row) => [row.id, row.status]),
     );
 
-  it('list по типу — JSON-строки DEAD этого типа', async () => {
+  it('list by type gives JSON lines of DEAD of this type', async () => {
     const { code, out } = await cli(['list', '--table', TABLE, '--type', 'pay']);
 
     expect(code).toBe(0);
@@ -85,7 +85,7 @@ describeDb('outbox-dead', () => {
     ]);
   });
 
-  it('requeue без --yes — только показ и ничего не изменено; с --yes — вернул', async () => {
+  it('requeue without --yes only shows and changes nothing; with --yes it returned them', async () => {
     const dry = await cli(['requeue', '--table', TABLE, '--error', 'timeout']);
     const before = await statuses();
     const real = await cli(['requeue', '--table', TABLE, '--error', 'timeout', '--yes']);
@@ -93,7 +93,7 @@ describeDb('outbox-dead', () => {
     expect({ code: dry.code, shown: dry.out.length, note: dry.err[0] }).toEqual({
       code: 0,
       shown: 1,
-      note: expect.stringContaining('без --yes ничего не изменено'),
+      note: expect.stringContaining('nothing changed without --yes'),
     });
     expect(before).toEqual({ d1: OUTBOX_STATUS.dead, d2: OUTBOX_STATUS.dead, p: OUTBOX_STATUS.pending });
     expect(real).toMatchObject({ code: 0, out: [JSON.stringify({ command: 'requeue', changed: 1 })] });
@@ -104,7 +104,7 @@ describeDb('outbox-dead', () => {
     });
   });
 
-  it('delete --all --yes — удаляет все DEAD, прочее не трогает', async () => {
+  it('delete --all --yes deletes all DEAD and does not touch the rest', async () => {
     const { code } = await cli(['delete', '--table', TABLE, '--all', '--yes']);
 
     expect(code).toBe(0);
@@ -112,13 +112,13 @@ describeDb('outbox-dead', () => {
   });
 
   it.each([
-    [['requeue', '--table', TABLE, '--yes'], 'пустой фильтр'],
-    [['wipe', '--table', TABLE], 'команда'],
+    [['requeue', '--table', TABLE, '--yes'], 'empty DEAD filter'],
+    [['wipe', '--table', TABLE], 'the command must be one of'],
     [['list'], '--table'],
-    [['list', '--table', TABLE, '--from', 'вчера'], 'не время'],
+    [['list', '--table', TABLE, '--from', 'yesterday'], 'not an ISO 8601 time'],
     [['list', '--table', TABLE, '--limit', '0'], 'limit'],
     [['list', '--table', TABLE, '--unknown'], 'unknown'],
-  ])('неверный вызов %j — код 2 и причина, база не тронута', async (argv, reason) => {
+  ])('invalid invocation %j gives code 2 and a reason, the database is untouched', async (argv, reason) => {
     const { code, err } = await cli(argv);
 
     expect({ code, reason: err.join(' ').includes(reason) }).toEqual({ code: 2, reason: true });
@@ -133,7 +133,7 @@ describeDb('outbox-dead', () => {
     [['requeue', '--table', TABLE, '--all', '--yes'], 0],
     [['list', '--table', 'ob_absent', '--all'], 1],
   ])(
-    'отказ закрытия подключения после %j — код выхода остаётся %i, причина закрытия в stderr',
+    'a connection close failure after %j: the exit code stays %i, the close reason goes to stderr',
     async (argv, expected) => {
       const err: string[] = [];
       const code = await runOutboxDeadCli(argv, {
@@ -146,16 +146,19 @@ describeDb('outbox-dead', () => {
             executor: pgExecutor(pool),
             close: async () => {
               await pool.end();
-              throw new Error('сокет закрылся с ошибкой');
+              throw new Error('socket closed with an error');
             },
           };
         },
       }).then(
         (value) => value,
-        (failure: unknown) => `отказ: ${String(failure)}`,
+        (failure: unknown) => `failure: ${String(failure)}`,
       );
 
-      expect({ code, closeReported: err.some((line) => line.includes('сокет закрылся с ошибкой')) }).toEqual({
+      expect({
+        code,
+        closeReported: err.some((line) => line.includes('socket closed with an error')),
+      }).toEqual({
         code: expected,
         closeReported: true,
       });
@@ -164,7 +167,7 @@ describeDb('outbox-dead', () => {
 
   it.each([
     [['list', '--table', '', '--all'], 'table'],
-    [['list', '--table', 'нет такой', '--all'], 'table'],
+    [['list', '--table', 'no such', '--all'], 'table'],
     [['list', '--table', TABLE, '--schema', 'bad"s', '--all'], 'schema'],
     [['list', '--table', TABLE, '--all', '--limit', '3000000000'], 'limit'],
     [['list', '--table', TABLE, '--from', '12'], 'from'],
@@ -172,30 +175,33 @@ describeDb('outbox-dead', () => {
       ['list', '--table', TABLE, '--from', '2026-11-02T00:00:00Z', '--before', '2026-11-01T00:00:00Z'],
       'before',
     ],
-    [['list', '--table', TABLE, '--id', 'не-uuid'], 'ids'],
+    [['list', '--table', TABLE, '--id', 'not-a-uuid'], 'ids'],
     [['requeue', '--table', TABLE, '--yes'], 'filter'],
-  ])('проверка до подключения %j — код 2, причина «%s», соединение не открывалось', async (argv, field) => {
-    const err: string[] = [];
-    let connects = 0;
-    const code = await runOutboxDeadCli(argv, {
-      env: { OUTBOX_DATABASE_URL: database.url },
-      stdout: () => undefined,
-      stderr: (line) => err.push(line),
-      connect: async (url) => {
-        connects += 1;
-        const pool = new Pool({ connectionString: url, max: 1 });
-        return { executor: pgExecutor(pool), close: () => pool.end() };
-      },
-    });
+  ])(
+    'check before connecting %j gives code 2, reason "%s", no connection was opened',
+    async (argv, field) => {
+      const err: string[] = [];
+      let connects = 0;
+      const code = await runOutboxDeadCli(argv, {
+        env: { OUTBOX_DATABASE_URL: database.url },
+        stdout: () => undefined,
+        stderr: (line) => err.push(line),
+        connect: async (url) => {
+          connects += 1;
+          const pool = new Pool({ connectionString: url, max: 1 });
+          return { executor: pgExecutor(pool), close: () => pool.end() };
+        },
+      });
 
-    expect({ code, connects, reason: err.join(' ').includes(field) }).toEqual({
-      code: 2,
-      connects: 0,
-      reason: true,
-    });
-  });
+      expect({ code, connects, reason: err.join(' ').includes(field) }).toEqual({
+        code: 2,
+        connects: 0,
+        reason: true,
+      });
+    },
+  );
 
-  it('без адреса в окружении — код 2', async () => {
+  it('without a URL in the environment, code 2', async () => {
     await expect(cli(['list', '--table', TABLE], {})).resolves.toMatchObject({ code: 2 });
   });
 });

@@ -1,13 +1,13 @@
-/** Как сливаются события одного ключа (тип события + `aggregateId`). */
+/** How events of one key (event type + `aggregateId`) are coalesced. */
 export interface OutboxCoalescingRule {
-  /** Отправка откладывается на столько после последнего слияния… */
+  /** Sending is postponed by this much after the last merge… */
   readonly quietMs: number;
-  /** …но не дальше этого срока от создания окна. */
+  /** …but no further than this from the window creation. */
   readonly maxDelayMs: number;
   /**
-   * Payload, несущий всё, что несли оба события. Не мутирует аргументы.
-   * Зовётся при записи (окно в базе) и при доставке (несколько окон ключа в
-   * одном батче), поэтому обязан быть ассоциативным.
+   * A payload carrying everything both events carried. Does not mutate the arguments.
+   * Called on write (a window in the database) and on delivery (several windows of a key in
+   * one batch), so it must be associative.
    */
   merge(target: unknown, source: unknown): unknown;
 }

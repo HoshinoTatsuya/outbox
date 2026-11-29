@@ -1,5 +1,5 @@
 import type { OutboxDelivery } from './outbox-delivery.type';
 import type { OutboxVerdict } from './outbox-verdict.type';
 
-/** Вердикт по отказу доставки (например, по HTTP-статусу ответа получателя). */
+/** The verdict on a delivery failure (for example, by the HTTP status of the receiver's answer). */
 export type OutboxClassifier = (error: unknown, delivery: OutboxDelivery) => OutboxVerdict;

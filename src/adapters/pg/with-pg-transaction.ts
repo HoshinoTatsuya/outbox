@@ -5,17 +5,17 @@ import { OutboxPgRollbackError } from './outbox-pg-rollback.error';
 import { pgExecutor } from './pg-executor';
 
 /**
- * Транзакция на соединении пула для `enqueue` и `OutboxInbox.once` без
- * drizzle: BEGIN, работа, COMMIT; бросок — ROLLBACK и тот же отказ наружу;
- * `tx.rollback()` — откат и `OutboxPgRollbackError`. Соединение, на котором
- * не прошёл BEGIN, ROLLBACK или COMMIT, отдаётся пулу с ошибкой — пул его
- * закроет, а не выдаст следующему с незакрытой транзакцией.
+ * A transaction on a pool connection for `enqueue` and `OutboxInbox.once` without
+ * drizzle: BEGIN, the work, COMMIT; a throw means ROLLBACK and the same error outward;
+ * `tx.rollback()` means a rollback and `OutboxPgRollbackError`. A connection on which
+ * BEGIN, ROLLBACK or COMMIT failed is released to the pool with an error, so the pool
+ * closes it instead of handing it to the next caller with an open transaction.
  *
- * Пока соединение выдано, на нём висит свой обработчик `'error'`: pg-pool при
- * выдаче снимает свой, и обрыв сервером посреди работы (`pg_terminate_backend`,
- * `idle_in_transaction_session_timeout`) без обработчика уходил бы
- * необработанным событием и ронял процесс. Обрыв делает соединение негодным:
- * COMMIT не посылается, наружу — ошибка сервера, соединение уничтожается.
+ * While the connection is checked out it carries our own `'error'` handler: pg-pool
+ * removes its own on checkout, and a server disconnect in the middle of the work (`pg_terminate_backend`,
+ * `idle_in_transaction_session_timeout`) without a handler would go out as an
+ * unhandled event and crash the process. A disconnect makes the connection unusable:
+ * COMMIT is not sent, the server error goes outward, the connection is destroyed.
  */
 export const withPgTransaction = async <T>(
   pool: OutboxPgPool,
@@ -32,9 +32,9 @@ export const withPgTransaction = async <T>(
     try {
       await client.query('BEGIN');
     } catch (error) {
-      // BEGIN не прошёл: состояние соединения неизвестно (прерванная чужая
-      // транзакция, обрыв) — в пул его не возвращаем, иначе каждый следующий
-      // вызов получал бы то же негодное соединение.
+      // BEGIN failed: the connection state is unknown (someone else's aborted
+      // transaction, a disconnect), so we do not return it to the pool, otherwise every next
+      // call would get the same unusable connection.
       broken = error instanceof Error ? error : new Error(outboxValueText(error));
       throw error;
     }
@@ -54,14 +54,14 @@ export const withPgTransaction = async <T>(
       throw error;
     }
     if (lost !== undefined) {
-      // Сервер оборвал соединение, пока работа его держала: транзакции уже нет,
-      // COMMIT ответил бы «не годно» без причины — наружу причина сервера.
+      // The server closed the connection while the work held it: there is no transaction anymore,
+      // COMMIT would answer "not queryable" without a reason, so the server reason goes outward.
       throw lost;
     }
     try {
       await client.query('COMMIT');
     } catch (error) {
-      // COMMIT не прошёл: исход транзакции на этом соединении неизвестен — в пул его не возвращаем.
+      // COMMIT failed: the outcome of the transaction on this connection is unknown, so we do not return it to the pool.
       broken = error instanceof Error ? error : new Error(outboxValueText(error));
       throw error;
     }

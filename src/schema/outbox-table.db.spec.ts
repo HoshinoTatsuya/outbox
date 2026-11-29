@@ -11,7 +11,7 @@ import { defineOutboxTable } from './define-outbox-table';
 import type { OutboxTableOptions } from './outbox-table-options.type';
 import { outboxTableSql } from './outbox-table-sql';
 
-/** Колонка, как её видит каталог. */
+/** A column as the catalog sees it. */
 interface CatalogColumn {
   name: string;
   type: string;
@@ -19,19 +19,19 @@ interface CatalogColumn {
   default: string | null;
 }
 
-/** Имя типа каталога → имя, которым его пишет drizzle (`getSQLType`). */
+/** Catalog type name → the name drizzle writes it with (`getSQLType`). */
 const drizzleTypeName = (catalog: string): string =>
   catalog.replace(/^character varying/, 'varchar').replace(/^timestamp without time zone$/, 'timestamp');
 
 /**
- * Предикат частичного индекса — множество строковых литералов: каталог пишет
- * его как `status::text = ANY (ARRAY[...])`, drizzle — как `IN (...)`, и
- * сравнение текстов говорило бы о форматировании, а не о смысле.
+ * A partial index predicate is a set of string literals: the catalog writes
+ * it as `status::text = ANY (ARRAY[...])`, drizzle as `IN (...)`, and
+ * comparing texts would be about formatting, not meaning.
  */
 const literalsOf = (predicate: string | null): string[] | null =>
   predicate === null ? null : [...predicate.matchAll(/'([^']*)'/g)].map((match) => match[1] ?? '').sort();
 
-/** Строка из drizzle-схемы в том же виде. */
+/** A row from the drizzle schema in the same form. */
 const fromSchema = (options: OutboxTableOptions) => {
   const config = getTableConfig(defineOutboxTable(options));
   return {
@@ -52,9 +52,9 @@ const fromSchema = (options: OutboxTableOptions) => {
         ),
       }))
       .sort((a, b) => String(a.name).localeCompare(String(b.name))),
-    // Оба способа объявить PK — списком: колонка с PRIMARY KEY рядом с
-    // именованным ограничением дала бы два PK, и сравнение с каталогом обязано
-    // это увидеть, а не выбрать одно из двух.
+    // Both ways of declaring the PK as a list: a column with PRIMARY KEY next to
+    // a named constraint would give two PKs, and the comparison with the catalog must
+    // see this, not choose one of the two.
     primaryKeys: [
       ...config.primaryKeys.map((key) => key.getName()),
       ...config.columns.filter((column) => column.primary).map(() => `${options.name}_pkey`),
@@ -62,16 +62,16 @@ const fromSchema = (options: OutboxTableOptions) => {
   };
 };
 
-/** Тип колонки времени в каталоге для режима опций. */
+/** The catalog type of a time column for the options mode. */
 const catalogTime = (options: OutboxTableOptions): string =>
   options.timestamps === OUTBOX_TIMESTAMP.naiveLocal
     ? 'timestamp without time zone'
     : 'timestamp with time zone';
 
 const VARIANTS: Array<[string, OutboxTableOptions]> = [
-  ['новая таблица', { name: 'ob_new', timestamps: OUTBOX_TIMESTAMP.zoned }],
+  ['new table', { name: 'ob_new', timestamps: OUTBOX_TIMESTAMP.zoned }],
   [
-    'naive-время, PK колонки',
+    'naive time, column PK',
     {
       name: 'ob_naive',
       timestamps: OUTBOX_TIMESTAMP.naiveLocal,
@@ -79,7 +79,7 @@ const VARIANTS: Array<[string, OutboxTableOptions]> = [
     },
   ],
   [
-    'naive-время, именованный PK, uuid-ossp, индекс окна',
+    'naive time, named PK, uuid-ossp, window index',
     {
       name: 'ob_named',
       timestamps: OUTBOX_TIMESTAMP.naiveLocal,
@@ -89,7 +89,7 @@ const VARIANTS: Array<[string, OutboxTableOptions]> = [
     },
   ],
   [
-    'все необязательные части: заголовки, порядок агрегата, справедливость, окно слияния',
+    'all optional parts: headers, aggregate order, fairness, coalescing window',
     {
       name: 'ob_full',
       timestamps: OUTBOX_TIMESTAMP.zoned,
@@ -104,15 +104,15 @@ const VARIANTS: Array<[string, OutboxTableOptions]> = [
 ];
 
 /**
- * Схема drizzle (`defineOutboxTable`) и DDL ручной миграции (`outboxTableSql`)
- * с одними опциями описывают одну таблицу: проверяется по каталогу базы, а не
- * сравнением строк. Время — по сути: naive-колонка хранит стенное время
- * процесса и при другой зоне сервера.
+ * The drizzle schema (`defineOutboxTable`) and the manual migration DDL (`outboxTableSql`)
+ * with the same options describe one table: checked against the database catalog, not
+ * by comparing strings. Time is checked by meaning: a naive column stores the wall time of the
+ * process even with a different server zone.
  */
-describeDb('Таблица outbox: схема drizzle и DDL', () => {
+describeDb('Outbox table: drizzle schema and DDL', () => {
   let database: TestDatabase;
 
-  /** DDL — внутри проверки, а не в beforeAll: тогда его исполнение принадлежит тесту. */
+  /** DDL inside the check, not in beforeAll: then its execution belongs to the test. */
   const createTable = async (options: OutboxTableOptions): Promise<void> => {
     await database.pool.query(`DROP TABLE IF EXISTS ${options.name}`);
     await database.pool.query(outboxTableSql(options).replaceAll('--> statement-breakpoint', ''));
@@ -127,7 +127,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
     await database?.drop();
   });
 
-  it('фикстура не выродилась: зона процесса — не UTC, зона сервера — UTC', async () => {
+  it('the fixture did not degenerate: the process zone is not UTC, the server zone is UTC', async () => {
     const { rows } = await database.pool.query<{ zone: string }>(
       "SELECT current_setting('TimeZone') AS zone",
     );
@@ -142,7 +142,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
   });
 
   it.each(VARIANTS)(
-    '%s: колонки, NOT NULL, DEFAULT, PK и индексы совпадают со схемой drizzle',
+    '%s: columns, NOT NULL, DEFAULT, PK and indexes match the drizzle schema',
     async (_label, options) => {
       await createTable(options);
       const { rows: columns } = await database.pool.query<CatalogColumn>(
@@ -190,10 +190,10 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
           .sort((a, b) => a.name.localeCompare(b.name)),
         primaryKeys: indexes.filter((index) => index.primary).map((index) => index.name),
       }).toEqual({ indexes: schema.indexes, primaryKeys: schema.primaryKeys });
-      // Сверка не выродилась: тип времени в каталоге — ровно тот, что задан
-      // режимом, у КАЖДОЙ колонки времени (иначе обе стороны могли бы совпасть
-      // на одном и том же неверном типе), PK ровно один, индекс окна слияния —
-      // ровно когда задано его имя.
+      // The comparison did not degenerate: the time type in the catalog is exactly the one set by
+      // the mode, for EVERY time column (otherwise both sides could match
+      // on the same wrong type), there is exactly one PK, the coalescing window index exists
+      // exactly when its name is set.
       expect(
         columns.filter((column) => column.name.endsWith('_at')).map((column) => [column.name, column.type]),
       ).toEqual(
@@ -212,7 +212,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
         );
       }
       expect(columns.some((column) => column.name === 'headers')).toBe(options.headers === true);
-      // Каталог согласен с проверкой хранилища: ни одной находки на таблице из DDL.
+      // The catalog agrees with the store check: not a single finding on the table from the DDL.
       const store = new OutboxStore(database.db, {
         table: options.name,
         ...(options.indexNames?.aggregateEvent === undefined
@@ -229,7 +229,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
       await expect(store.checkIndexes(options.indexNames)).resolves.toEqual([]);
       const idDefault = columns.find((column) => column.name === 'id')?.default;
       expect(idDefault).toBe(options.idDefault ?? OUTBOX_ID_DEFAULT.genRandomUuid);
-      // Выборка не выродилась: частичный индекс порядка захвата есть и сравнён по предикату.
+      // The sample did not degenerate: the partial claim order index exists and was compared by predicate.
       expect(
         schema.indexes.filter(
           (index) => index.name === (options.indexNames?.claimOrder ?? `${options.name}_claim_order_idx`),
@@ -247,11 +247,11 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
     ['naive', 'ob_naive', OUTBOX_TIMESTAMP.naiveLocal, '2026-11-01 15:00:00'],
     ['zoned', 'ob_new', OUTBOX_TIMESTAMP.zoned, '2026-11-01 12:00:00+00'],
   ] as const)(
-    '%s: запись через схему drizzle и через хранилище — один момент; в базе — %s',
+    '%s: a write through the drizzle schema and through the store is one moment; the database has %s',
     async (_label, name, timestamps, stored) => {
       const options = VARIANTS.find(([, variant]) => variant.name === name)?.[1];
       if (options === undefined) {
-        throw new Error(`нет варианта ${name}`);
+        throw new Error(`no variant ${name}`);
       }
       await createTable(options);
       const table = defineOutboxTable({ name, timestamps });
@@ -291,7 +291,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
     },
   );
 
-  it('schema: DDL создаёт таблицу и индексы в своей схеме, схема drizzle — в ней же, хранилище её видит; негодное имя схемы — отказ', async () => {
+  it('schema: the DDL creates the table and indexes in its own schema, the drizzle schema is in the same one, the store sees it; an invalid schema name is refused', async () => {
     const options: OutboxTableOptions = {
       name: 'ob_in_schema',
       schema: 'ob_app',
@@ -316,7 +316,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
     expect(() => defineOutboxTable({ ...options, schema: 'Ob' })).toThrow('schema');
   });
 
-  it('DDL: инструкции разделены как в миграциях drizzle-kit; имя таблицы вне [a-z_] — отказ', () => {
+  it('DDL: statements are separated as in drizzle-kit migrations; a table name outside [a-z_] is refused', () => {
     const ddl = outboxTableSql({ name: 'ob_x', timestamps: OUTBOX_TIMESTAMP.zoned });
 
     expect(
@@ -326,7 +326,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
     expect(() => defineOutboxTable({ name: 'Ob', timestamps: OUTBOX_TIMESTAMP.zoned })).toThrow('name');
   });
 
-  it('производное имя индекса длиннее 63 байт — отказ: Postgres обрезал бы его молча', () => {
+  it('a derived index name longer than 63 bytes is refused: Postgres would truncate it silently', () => {
     const name = `t${'x'.repeat(40)}`;
 
     expect(() => outboxTableSql({ name, timestamps: OUTBOX_TIMESTAMP.zoned })).toThrow(
@@ -342,7 +342,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
     ).not.toThrow();
   });
 
-  it('имя таблицы длиннее 63 знаков — отказ и в DDL, и в схеме, даже с заданными именами индексов', async () => {
+  it('a table name longer than 63 characters is refused both in DDL and in the schema, even with index names set', async () => {
     const indexNames = {
       statusNextAttempt: 'l_next',
       statusPublishedAt: 'l_published',
@@ -357,7 +357,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
     expect(() => defineOutboxTable({ name: long, timestamps: OUTBOX_TIMESTAMP.zoned, indexNames })).toThrow(
       OutboxConfigError,
     );
-    // 63 — предел: таблица создаётся под ТЕМ ЖЕ именем, и хранилище её находит.
+    // 63 is the limit: the table is created under THE SAME name, and the store finds it.
     await database.pool.query(
       outboxTableSql({ name: edge, timestamps: OUTBOX_TIMESTAMP.zoned, indexNames }).replaceAll(
         '--> statement-breakpoint',
@@ -374,21 +374,24 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
   });
 
   it.each([
-    ['primaryKeyName длиннее 63 байт', { primaryKeyName: `pk_${'x'.repeat(61)}` }, 'primaryKeyName'],
-    ['primaryKeyName с кавычкой', { primaryKeyName: 'pk"; DROP TABLE users; --' }, 'primaryKeyName'],
+    ['primaryKeyName longer than 63 bytes', { primaryKeyName: `pk_${'x'.repeat(61)}` }, 'primaryKeyName'],
+    ['primaryKeyName with a quote', { primaryKeyName: 'pk"; DROP TABLE users; --' }, 'primaryKeyName'],
     [
-      'имя индекса с кавычкой',
+      'an index name with a quote',
       { indexNames: { claimOrder: 'c"; DROP TABLE users; --' } },
       'indexNames.claimOrder',
     ],
-  ])('%s — отказ и в DDL, и в схеме: имя идёт в DDL в кавычках', (_label, extra, field) => {
-    const options = { name: 'ob_names', timestamps: OUTBOX_TIMESTAMP.zoned, ...extra };
+  ])(
+    '%s is refused both in DDL and in the schema: the name goes into DDL in quotes',
+    (_label, extra, field) => {
+      const options = { name: 'ob_names', timestamps: OUTBOX_TIMESTAMP.zoned, ...extra };
 
-    expect(() => outboxTableSql(options)).toThrow(field);
-    expect(() => defineOutboxTable(options)).toThrow(field);
-  });
+      expect(() => outboxTableSql(options)).toThrow(field);
+      expect(() => defineOutboxTable(options)).toThrow(field);
+    },
+  );
 
-  it('имя ограничения со своим регистром и знаками существующей схемы — принимается', () => {
+  it('a constraint name with its own case and characters of an existing schema is accepted', () => {
     const options = {
       name: 'ob_names',
       timestamps: OUTBOX_TIMESTAMP.zoned,
@@ -400,7 +403,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
     expect(getTableConfig(defineOutboxTable(options)).primaryKeys[0]?.getName()).toBe('Ob-Names PK');
   });
 
-  it('DEFAULT max_attempts в DDL и схеме — из OUTBOX_DEFAULTS, а не второй литерал', () => {
+  it('DEFAULT max_attempts in the DDL and the schema comes from OUTBOX_DEFAULTS, not a second literal', () => {
     jest.isolateModules(() => {
       jest.doMock('../constants/outbox-defaults.constant', () => ({
         OUTBOX_DEFAULTS: {
@@ -422,7 +425,7 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
   });
 
   it.each([OUTBOX_TIMESTAMP.naiveLocal, OUTBOX_TIMESTAMP.zoned])(
-    'время %s: Invalid Date в колонку — отказ с причиной у источника, а не литерал «0NaN-…» для сервера',
+    'time %s: Invalid Date in a column is refused with a reason at the source, not a "0NaN-…" literal for the server',
     (timestamps) => {
       const column = getTableConfig(defineOutboxTable({ name: 'ob_t', timestamps })).columns.find(
         (item) => item.name === 'next_attempt_at',
@@ -438,19 +441,19 @@ describeDb('Таблица outbox: схема drizzle и DDL', () => {
 
       expect([(error as Error).name, String((error as Error).message).slice(0, 28)]).toEqual([
         'RangeError',
-        'outbox: время — Invalid Date',
+        'outbox: time is Invalid Date',
       ]);
     },
   );
 
-  // Имя идёт в DDL сырым: проверка обязана держать ОБА конца строки. Хвост
-  // после имени и голова перед ним — каждая форма в обеих функциях.
+  // The name goes into DDL raw: the check must hold BOTH ends of the string. A tail
+  // after the name and a head before it, each form in both functions.
   it.each([
-    ['хвост после имени', 'ob; DROP TABLE users; --'],
-    ['голова перед именем', 'DROP TABLE users; ob'],
-    ['цифра в начале', '1ob'],
-    ['перевод строки в конце', 'ob\n'],
-  ])('имя таблицы: %s — отказ и в DDL, и в схеме drizzle', (_label, name) => {
+    ['a tail after the name', 'ob; DROP TABLE users; --'],
+    ['a head before the name', 'DROP TABLE users; ob'],
+    ['a digit at the start', '1ob'],
+    ['a newline at the end', 'ob\n'],
+  ])('table name: %s is refused both in DDL and in the drizzle schema', (_label, name) => {
     expect(() => outboxTableSql({ name, timestamps: OUTBOX_TIMESTAMP.zoned })).toThrow(OutboxConfigError);
     expect(() => defineOutboxTable({ name, timestamps: OUTBOX_TIMESTAMP.zoned })).toThrow(OutboxConfigError);
   });

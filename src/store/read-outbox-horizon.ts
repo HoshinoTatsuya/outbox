@@ -6,13 +6,13 @@ import type { OutboxHorizon } from '../types/outbox-horizon.type';
 import { runOutboxQuery } from './run-outbox-query';
 
 /**
- * Горизонт очистки и цена головы индекса захвата — два запроса чтения.
+ * The cleanup horizon and the cost of the claim index head: two read queries.
  *
- * Держатель — старейший по `age(xmin)` из трёх источников: сессии этой базы
- * (`pg_stat_activity.backend_xmin`, своя сессия не в счёт), слоты репликации
- * (`xmin` — физический слот с `hot_standby_feedback`) и подготовленные
- * транзакции. `backend_xmin` чужих ролей виден и без привилегий, а время
- * начала транзакции — только с `pg_read_all_stats` (иначе `xminAgeMs` —
+ * The holder is the oldest by `age(xmin)` of three sources: sessions of this database
+ * (`pg_stat_activity.backend_xmin`, our own session does not count), replication slots
+ * (`xmin`: a physical slot with `hot_standby_feedback`) and prepared
+ * transactions. `backend_xmin` of other roles is visible without privileges, but the
+ * transaction start time only with `pg_read_all_stats` (otherwise `xminAgeMs` is
  * `null`).
  */
 export const readOutboxHorizon = async (db: OutboxExecutor, table: SQL): Promise<OutboxHorizon> => {
@@ -25,8 +25,8 @@ export const readOutboxHorizon = async (db: OutboxExecutor, table: SQL): Promise
                    (extract(epoch FROM clock_timestamp() - xact_start) * 1000)::float8 AS age_ms
               FROM pg_stat_activity
              WHERE backend_xmin IS NOT NULL AND pid <> pg_backend_pid()
-               -- Горизонт пользовательской таблицы держат сессии ЭТОЙ базы
-               -- (и процессы без базы); сессии соседних баз — нет.
+               -- The horizon of a user table is held by sessions of THIS database
+               -- (and processes without a database); sessions of neighbouring databases are not.
                AND (datname = current_database() OR datname IS NULL)
             UNION ALL
             SELECT 'replication-slot', active_pid, NULL, slot_name::text, age(xmin), NULL::float8

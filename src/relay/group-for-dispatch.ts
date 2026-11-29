@@ -4,16 +4,16 @@ import type { OutboxDelivery } from '../types/outbox-delivery.type';
 import type { OutboxMessage } from '../types/outbox-message.type';
 
 /**
- * Режет батч на запросы: события одного ключа (тип + агрегат) типов с правилом
- * слияния — один запрос со слитым payload, остальные — по одному. Порядок
- * запросов — по первому событию, события группы — в порядке батча.
+ * Cuts a batch into requests: events of one key (type + aggregate) of types with a coalescing
+ * rule go as one request with the merged payload, the rest one by one. The order
+ * of requests follows the first event, the events of a group follow the batch order.
  *
- * Без этого два события одного ключа ушли бы параллельно, а получатель,
- * проверяющий «уже есть» до своей блокировки, пропустил бы оба и создал
- * дубль; последовательная отправка дубль убрала бы, но второй запрос получил
- * бы «уже есть» и потерял свои данные. Несколько событий ключа в батче бывает,
- * когда к открытому окну добавилось событие, вернувшееся на повтор, или окно
- * закрылось посреди серии.
+ * Without this, two events of one key would go in parallel, and a receiver
+ * that checks "already exists" before its own lock would let both through and create
+ * a duplicate; sequential sending would remove the duplicate, but the second request would get
+ * "already exists" and lose its data. Several events of a key in a batch happen
+ * when an event that came back for a retry joined an open window, or the window
+ * closed in the middle of a series.
  */
 export const groupForDispatch = (
   batch: readonly OutboxMessage[],

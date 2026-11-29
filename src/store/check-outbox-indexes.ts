@@ -8,21 +8,21 @@ import type { OutboxIndexProblem } from '../types/outbox-index-problem.type';
 import { runOutboxQuery } from './run-outbox-query';
 
 /**
- * Индексы таблицы против ожидаемых (`outboxIndexSpecs`) — по КАТАЛОГУ, а не
- * по имени: INVALID-индекс (упавший `CREATE INDEX CONCURRENTLY`) и индекс с
- * тем же именем, но другими колонками или без предиката, планировщику не
- * помогут, а проверка по имени считала их присутствующими.
+ * Table indexes against the expected ones (`outboxIndexSpecs`), by the CATALOG, not
+ * by name: an INVALID index (a failed `CREATE INDEX CONCURRENTLY`) and an index with
+ * the same name but other columns or without the predicate do not help the planner,
+ * while a check by name counted them as present.
  *
- * Таблица ищется `to_regclass` — так же, как её найдёт сам запрос
- * хранилища: по `search_path` соединения или в заданной схеме. Предикат
- * сравнивается по СМЫСЛУ, и вычисляет его сама база: канонический текст
- * (`pg_get_expr`) подставляется в запрос над каждым значением статуса, и
- * множество статусов, которые он покрывает, обязано совпасть с ожидаемым.
- * Сравнение литералов принимало `NOT IN` с теми же литералами, а текстовое —
- * зависело бы от версии Postgres. Предикат, который не вычисляется по одному
- * статусу (условие на другую колонку), — несовпадение: «не смогли
- * определить» — не «совпало». Текст берётся из каталога индекса этой таблицы:
- * кто может его записать, тот уже владеет таблицей.
+ * The table is looked up with `to_regclass`, the same way the store query itself
+ * finds it: by the connection's `search_path` or in the given schema. The predicate
+ * is compared by MEANING, and the database evaluates it itself: the canonical text
+ * (`pg_get_expr`) is substituted into a query over each status value, and
+ * the set of statuses it covers must match the expected one.
+ * Comparing literals accepted `NOT IN` with the same literals, and a textual comparison
+ * would depend on the Postgres version. A predicate that cannot be evaluated on a single
+ * status (a condition on another column) is a mismatch: "could not
+ * determine" is not "matched". The text is taken from the index catalog of this table:
+ * whoever can write it already owns the table.
  */
 export const checkOutboxIndexes = async (
   db: OutboxExecutor,
@@ -56,7 +56,7 @@ export const checkOutboxIndexes = async (
       .filter((row) => row.name !== null)
       .map((row) => [row.name as string, row]),
   );
-  // Статусы, которые покрывает предикат; `null` — не вычисляется по одному статусу.
+  // Statuses covered by the predicate; `null` means it cannot be evaluated on a single status.
   const covered = async (predicate: string): Promise<string | null> => {
     try {
       const evaluated = await runOutboxQuery(
@@ -83,12 +83,12 @@ export const checkOutboxIndexes = async (
       problems.push({
         name: spec.name,
         problem: OUTBOX_INDEX_PROBLEM.missing,
-        detail: `ожидался ${expected}`,
+        detail: `expected ${expected}`,
       });
       continue;
     }
     const actual =
-      `${found.method} (${found.columns.join(', ')}${found.expressions ? ', <выражения>' : ''})` +
+      `${found.method} (${found.columns.join(', ')}${found.expressions ? ', <expressions>' : ''})` +
       (found.predicate === null ? '' : ` WHERE ${found.predicate}`);
     const predicateMatches =
       spec.statuses === null
@@ -104,14 +104,14 @@ export const checkOutboxIndexes = async (
       problems.push({
         name: spec.name,
         problem: OUTBOX_INDEX_PROBLEM.definition,
-        detail: `ожидался ${expected}, в базе ${actual}`,
+        detail: `expected ${expected}, the database has ${actual}`,
       });
     } else if (!found.valid) {
       problems.push({
         name: spec.name,
         problem: OUTBOX_INDEX_PROBLEM.invalid,
         detail:
-          'indisvalid = false: сборка CONCURRENTLY не завершилась — DROP INDEX CONCURRENTLY и пересобрать',
+          'indisvalid = false: the CONCURRENTLY build did not finish; DROP INDEX CONCURRENTLY and rebuild',
       });
     }
   }

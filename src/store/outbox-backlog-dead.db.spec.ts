@@ -12,12 +12,12 @@ const TABLE = 'ob_backlog_dead';
 const DEAD_ROWS = 50_000;
 
 /**
- * DEAD копятся до разбора, а сбор backlog'а идёт на каждом периоде скрейпа.
- * Подсчёт DEAD в общем запросе со статусами захвата читал кучу целиком
- * (Seq Scan 50 010 строк, ~2000 буферов на 50 тыс. DEAD, растёт с DEAD).
- * Отдельный индексный подсчёт читает только индекс.
+ * DEAD pile up until triage, while backlog collection runs on every scrape period.
+ * Counting DEAD in the shared query with the claim statuses read the heap entirely
+ * (Seq Scan of 50,010 rows, ~2000 buffers for 50 thousand DEAD, growing with DEAD).
+ * A separate index count reads only the index.
  */
-describeDb('backlogStats: цена сбора при тысячах DEAD', () => {
+describeDb('backlogStats: collection cost with thousands of DEAD', () => {
   let database: TestDatabase;
 
   beforeAll(async () => {
@@ -27,7 +27,7 @@ describeDb('backlogStats: цена сбора при тысячах DEAD', () =>
       `INSERT INTO ${TABLE} (aggregate_type, aggregate_id, event_type, payload, status, attempts, max_attempts,
                              next_attempt_at, created_at, last_error)
        SELECT 'agg', 'd' || g, 'test.dead', '{"padding":"${'x'.repeat(200)}"}', $1, 10, 10,
-              now(), now() - interval '1 day', 'отказ получателя'
+              now(), now() - interval '1 day', 'receiver failure'
          FROM generate_series(1, ${DEAD_ROWS}) AS g`,
       [OUTBOX_STATUS.dead],
     );
@@ -44,7 +44,7 @@ describeDb('backlogStats: цена сбора при тысячах DEAD', () =>
     await database?.drop();
   });
 
-  it('итог верен, а буферов на ВСЕ запросы сбора — в десятки раз меньше, чем страниц кучи', async () => {
+  it('the result is correct, and the buffers for ALL collection queries are tens of times fewer than the heap pages', async () => {
     const spy = spyExecutor(database.db);
     const store = new OutboxStore(spy.executor, { table: TABLE });
 
@@ -68,10 +68,10 @@ describeDb('backlogStats: цена сбора при тысячах DEAD', () =>
       dead: DEAD_ROWS,
       groupPending: { g: 10 },
     });
-    // Контроль фикстуры: куча действительно большая.
+    // Fixture control: the heap really is large.
     expect(heap[0]?.pages).toBeGreaterThan(1_500);
-    // Замер (Postgres 17): 44 буфера на оба запроса после правки; до неё —
-    // больше, чем страниц кучи (Seq Scan по 2273 страницам).
+    // Measured (Postgres 17): 44 buffers for both queries after the fix; before it,
+    // more than the heap pages (a Seq Scan over 2273 pages).
     expect({ buffers, cheap: buffers < 200 }).toEqual({ buffers: expect.any(Number), cheap: true });
   });
 });

@@ -1,10 +1,10 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Где слились события — метка `stage` счётчика слияний (`OutboxMetrics.coalesced`). */
+/** Where events were coalesced: the `stage` label of the coalescing counter (`OutboxMetrics.coalesced`). */
 export const OUTBOX_COALESCING_STAGE = {
-  /** При записи: событие влилось в открытое окно своего ключа. */
+  /** On write: the event merged into the open window of its key. */
   enqueue: 'enqueue',
-  /** При доставке: события одного ключа в батче ушли одним запросом. */
+  /** On delivery: events of one key in a batch went out as one request. */
   dispatch: 'dispatch',
 } as const;
 

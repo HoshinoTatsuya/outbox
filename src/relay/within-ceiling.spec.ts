@@ -15,18 +15,18 @@ const delivery: OutboxDelivery = {
 };
 
 /**
- * Сигнал остановки релея живёт столько же, сколько релей, — каждый проход
- * подписывается на него заново. Подписка, не снятая по исходу доставки,
- * копилась бы на каждом запросе: утечка памяти и MaxListenersExceeded.
+ * The relay stop signal lives as long as the relay, and every pass
+ * subscribes to it again. A subscription not removed on the delivery outcome
+ * would pile up on every request: a memory leak and MaxListenersExceeded.
  */
-describe('withinCeiling: подписка на сигнал остановки', () => {
-  it('после каждого исхода — успех, бросок, потолок — слушателей на долгоживущем сигнале ноль', async () => {
+describe('withinCeiling: subscription to the stop signal', () => {
+  it('after each outcome (success, throw, ceiling) there are zero listeners on the long-lived signal', async () => {
     const stopping = new AbortController();
 
     await withinCeiling(async () => undefined, delivery, 1_000, stopping.signal);
     await withinCeiling(
       async () => {
-        throw new Error('отказ');
+        throw new Error('failure');
       },
       delivery,
       1_000,
@@ -46,9 +46,9 @@ describe('withinCeiling: подписка на сигнал остановки',
     expect(getEventListeners(stopping.signal, 'abort')).toHaveLength(0);
   });
 
-  it('уже прерванный сигнал: доставка получает прерванный сигнал и отказ — причину остановки', async () => {
+  it('an already aborted signal: the delivery gets the aborted signal, and the failure is the stop reason', async () => {
     const stopping = new AbortController();
-    const reason = new Error('остановка');
+    const reason = new Error('stopping');
     stopping.abort(reason);
     let aborted: boolean | null = null;
 

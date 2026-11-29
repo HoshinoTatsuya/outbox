@@ -10,17 +10,17 @@ import type { OutboxListenClient } from './outbox-listen-client.type';
 import type { OutboxWakeupOptions } from './outbox-wakeup-options.type';
 
 /**
- * Пробуждение релея по `LISTEN`: `enqueue` с опцией `notifyChannel` шлёт
- * `pg_notify` в транзакции вызывающего, уведомление уходит при COMMIT, и
- * релей начинает проход сразу, а не через `pollIntervalMs`. Опрос остаётся
- * страховкой: уведомления не переживают разрыв соединения.
+ * Waking the relay on `LISTEN`: `enqueue` with the `notifyChannel` option sends
+ * `pg_notify` in the caller's transaction, the notification goes out on COMMIT, and
+ * the relay starts a pass at once, not after `pollIntervalMs`. Polling stays as a
+ * safety net: notifications do not survive a disconnect.
  *
- * Соединение — своё, выделенное (`connect`), открывается при первой подписке
- * и закрывается с последней отпиской. Разрыв (рестарт базы, failover,
- * `pg_terminate_backend`) — переподключение через `reconnectDelayMs` и одно
- * пробуждение после него: всё, записанное, пока подписки не было, иначе
- * ждало бы тика опроса. Обработчик `'error'` ставится сразу: без него разрыв
- * простаивающего соединения уронил бы процесс.
+ * The connection is its own, dedicated (`connect`), opened on the first subscription
+ * and closed with the last unsubscribe. A disconnect (a database restart, a failover,
+ * `pg_terminate_backend`) gives a reconnect after `reconnectDelayMs` and one
+ * wakeup after it: everything written while there was no subscription would otherwise
+ * wait for the poll tick. The `'error'` handler is set at once: without it a disconnect
+ * of an idle connection would crash the process.
  */
 export class OutboxWakeup implements OutboxWakeupSource {
   private readonly _listeners = new Set<() => void>();
@@ -37,13 +37,13 @@ export class OutboxWakeup implements OutboxWakeupSource {
 
   private _reconnect: NodeJS.Timeout | null = null;
 
-  /** Поколение подписки: закрытие делает устаревшими идущее подключение и таймер. */
+  /** Subscription generation: closing makes the running connect and the timer stale. */
   private _generation = 0;
 
   /**
-   * Подключение открыто или открывается (с первой подписки до `close`). Не
-   * число подписчиков: после `close` при живых подписчиках новая подписка
-   * обязана открыть соединение снова, а не молча остаться без пробуждений.
+   * The connection is open or opening (from the first subscription until `close`). Not
+   * the subscriber count: after `close` with live subscribers a new subscription
+   * must open the connection again, not silently stay without wakeups.
    */
   private _active = false;
 
@@ -55,7 +55,7 @@ export class OutboxWakeup implements OutboxWakeupSource {
       this._reconnectDelayMs < 1 ||
       this._reconnectDelayMs > TIMER_MAX_DELAY_MS
     ) {
-      throw new OutboxConfigError('reconnectDelayMs', `ожидалось целое от 1 до ${TIMER_MAX_DELAY_MS}`);
+      throw new OutboxConfigError('reconnectDelayMs', `expected an integer from 1 to ${TIMER_MAX_DELAY_MS}`);
     }
     this._connectTimeoutMs = _options.connectTimeoutMs ?? 10_000;
     if (
@@ -63,12 +63,12 @@ export class OutboxWakeup implements OutboxWakeupSource {
       this._connectTimeoutMs < 1 ||
       this._connectTimeoutMs > TIMER_MAX_DELAY_MS
     ) {
-      throw new OutboxConfigError('connectTimeoutMs', `ожидалось целое от 1 до ${TIMER_MAX_DELAY_MS}`);
+      throw new OutboxConfigError('connectTimeoutMs', `expected an integer from 1 to ${TIMER_MAX_DELAY_MS}`);
     }
     this._logger = nonThrowingOutboxLogger(_options.logger ?? consoleOutboxLogger);
   }
 
-  /** Исход `work` или `null`, если он не пришёл за `connectTimeoutMs`. */
+  /** The outcome of `work`, or `null` if it did not come within `connectTimeoutMs`. */
   private async _withinCeiling<T>(work: Promise<T>): Promise<{ value: T } | null> {
     let timer: NodeJS.Timeout | undefined;
     try {
@@ -99,8 +99,8 @@ export class OutboxWakeup implements OutboxWakeupSource {
   }
 
   /**
-   * Закрыть соединение и снять переподключение. Подписчики остаются без
-   * пробуждений до следующей подписки: она открывает соединение снова.
+   * Close the connection and cancel the reconnect. Subscribers stay without
+   * wakeups until the next subscription: it opens the connection again.
    */
   public async close(): Promise<void> {
     this._generation += 1;
@@ -114,7 +114,7 @@ export class OutboxWakeup implements OutboxWakeupSource {
     await client?.end().catch(() => undefined);
   }
 
-  /** Соединено ли сейчас (для проверок и метрик). */
+  /** Whether it is connected now (for checks and metrics). */
   public get listening(): boolean {
     return this._client !== null;
   }
@@ -124,7 +124,7 @@ export class OutboxWakeup implements OutboxWakeupSource {
       try {
         listener();
       } catch (error) {
-        this._logger.error(`[outbox] подписчик пробуждения бросил: ${outboxErrorText(error)}`, error);
+        this._logger.error(`[outbox] a wakeup subscriber threw: ${outboxErrorText(error)}`, error);
       }
     }
   }
@@ -135,22 +135,20 @@ export class OutboxWakeup implements OutboxWakeupSource {
     try {
       const connected = await this._withinCeiling(connecting);
       if (connected === null) {
-        // Позднее соединение уже никому не нужно: закрыть, когда придёт.
+        // Nobody needs the late connection anymore: close it when it comes.
         connecting.then(
           (late) => late.end().catch(() => undefined),
           () => undefined,
         );
         this._logger.warn(
-          `[outbox] LISTEN ${this._channel}: подключение не ответило за ${this._connectTimeoutMs} мс, переподключение`,
+          `[outbox] LISTEN ${this._channel}: connect did not answer within ${this._connectTimeoutMs} ms, reconnecting`,
         );
         this._schedule(generation);
         return;
       }
       client = connected.value;
     } catch (error) {
-      this._logger.warn(
-        `[outbox] LISTEN ${this._channel}: подключение не удалось: ${outboxErrorText(error)}`,
-      );
+      this._logger.warn(`[outbox] LISTEN ${this._channel}: connect failed: ${outboxErrorText(error)}`);
       this._schedule(generation);
       return;
     }
@@ -166,17 +164,15 @@ export class OutboxWakeup implements OutboxWakeupSource {
       lost = true;
       if (this._client === client) {
         this._client = null;
-        this._logger.warn(
-          `[outbox] LISTEN ${this._channel}: соединение потеряно (${reason}), переподключение`,
-        );
+        this._logger.warn(`[outbox] LISTEN ${this._channel}: connection lost (${reason}), reconnecting`);
         void client.end().catch(() => undefined);
         this._schedule(generation);
       }
     };
     client.on('error', (error) => onLost(outboxErrorText(error)));
-    client.on('end', () => onLost('соединение закрыто'));
+    client.on('end', () => onLost('connection closed'));
     client.on('notification', (message) => {
-      // Уведомление, пришедшее между close и концом соединения, — уже не наше.
+      // A notification that came between close and the end of the connection is no longer ours.
       if (message.channel === this._channel && generation === this._generation) {
         this._emit();
       }
@@ -185,19 +181,19 @@ export class OutboxWakeup implements OutboxWakeupSource {
     try {
       const listened = await this._withinCeiling(client.query(`LISTEN "${this._channel}"`));
       if (listened === null) {
-        onLost(`LISTEN не ответил за ${this._connectTimeoutMs} мс`);
+        onLost(`LISTEN did not answer within ${this._connectTimeoutMs} ms`);
         return;
       }
     } catch (error) {
       onLost(outboxErrorText(error));
       return;
     }
-    // Закрыто, пока шёл LISTEN: пробуждение после close — проход релея, которого
-    // никто не ждёт.
+    // Closed while LISTEN was running: a wakeup after close is a relay pass that
+    // nobody waits for.
     if (generation !== this._generation) {
       return;
     }
-    // Записанное, пока подписки не было (старт, разрыв), — сразу, а не по тику.
+    // What was written while there was no subscription (start, disconnect) goes at once, not on the tick.
     this._emit();
   }
 

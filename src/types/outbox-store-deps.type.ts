@@ -1,15 +1,15 @@
 import type { OutboxMetrics } from './outbox-metrics.type';
 
-/** Зависимости хранилища, кроме базы. */
+/** Store dependencies besides the database. */
 export interface OutboxStoreDeps {
-  /** Счётчик слияний при записи (опция `coalescing`). */
+  /** Coalescing counter on write (the `coalescing` option). */
   readonly metrics?: Pick<OutboxMetrics, 'coalesced'>;
-  /** Источник jitter; по умолчанию `Math.random`. */
+  /** The jitter source; `Math.random` by default. */
   readonly random?: () => number;
   /**
-   * Заголовки текущего контекста для каждого события (опция `headers`):
-   * обычно — внедрение контекста трассировки (`propagation.inject` в объект).
-   * Явные заголовки события важнее; негодный `traceparent` отбрасывается.
+   * Headers of the current context for each event (the `headers` option):
+   * usually trace context injection (`propagation.inject` into an object).
+   * Explicit event headers take precedence; an unusable `traceparent` is dropped.
    */
   readonly headers?: () => Readonly<Record<string, unknown>> | undefined;
 }

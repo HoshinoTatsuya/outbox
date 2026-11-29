@@ -3,7 +3,7 @@
 [![npm](https://img.shields.io/npm/v/@hoshinotatsuya/outbox.svg)](https://www.npmjs.com/package/@hoshinotatsuya/outbox)
 [![CI](https://github.com/HoshinoTatsuya/outbox/actions/workflows/ci.yml/badge.svg)](https://github.com/HoshinoTatsuya/outbox/actions/workflows/ci.yml)
 
-[Русская версия](README.ru.md) · [Changelog](CHANGELOG.md)
+[Russian version](README.ru.md) · [Changelog](CHANGELOG.md)
 
 A framework-agnostic [transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html) for
 Postgres with [drizzle-orm](https://orm.drizzle.team) or plain [node-postgres](https://node-postgres.com).
@@ -573,7 +573,7 @@ Constants (deep-frozen): `OUTBOX_DEFAULTS`, `OUTBOX_STATUS`, `OUTBOX_VERDICT`, `
 `OUTBOX_COALESCING_DEFAULTS`. Helpers: `resolveOutboxConfig`, `outboxBackoffMs`, `outboxErrorText` (never throws),
 `naiveLocalTimestamp`/`zonedTimestamp` (column builders), `outboxDeliveryKey` (`/bullmq`, `/webhook`).
 
-Errors (messages are currently in Russian; match on classes and fields):
+Errors (messages are in English; match on classes and fields, not on the text):
 
 | Class | When |
 |---|---|

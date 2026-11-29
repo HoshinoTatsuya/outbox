@@ -10,24 +10,24 @@ import type { OutboxLogger } from '../types/outbox-logger.type';
 import type { OutboxStallGroup } from '../types/outbox-stall-group.type';
 import type { OutboxStallNotice } from '../types/outbox-stall-notice.type';
 
-/** Настройки наблюдения за застоем. */
+/** Stall watch settings. */
 export interface OutboxStallWatchOptions {
-  /** Группы типов со своим порогом; пустой набор групп — отказ. */
+  /** Type groups with their own threshold; an empty group set is refused. */
   readonly groups: Readonly<Record<string, OutboxStallGroup>>;
-  /** Напоминание о том же эпизоде и о росте DEAD — не чаще. */
+  /** A reminder about the same episode and about DEAD growth: no more often than this. */
   readonly repeatMs: number;
-  /** Сколько ждать канал уведомлений: отправка без потолка держала бы сбор метрик. */
+  /** How long to wait for the notification channel: sending without a ceiling would hold metric collection. */
   readonly sendTimeoutMs: number;
-  /** Отправка уведомления; текст и канал — у вызывающего. */
+  /** Sending a notice; the text and the channel belong to the caller. */
   readonly notify: (notice: OutboxStallNotice) => Promise<unknown>;
   readonly logger?: OutboxLogger;
   /**
-   * Наблюдение горизонта очистки (`OutboxStore.horizon`, на каждом сборе
-   * backlog'а): держатель горизонта старше `maxXminAgeMs` (или
-   * `maxXminAgeXids` транзакций — для чужих ролей время не видно) —
-   * `horizon-held`; проход головы индекса захвата дороже
-   * `maxClaimHeadBuffers` — `claim-head-bloated`. Один сигнал на эпизод, как у
-   * групп. Хотя бы один порог обязателен.
+   * Cleanup horizon watch (`OutboxStore.horizon`, on every backlog
+   * collection): a horizon holder older than `maxXminAgeMs` (or
+   * `maxXminAgeXids` transactions, since the time is not visible for other roles) gives
+   * `horizon-held`; a pass over the claim index head costing more than
+   * `maxClaimHeadBuffers` gives `claim-head-bloated`. One signal per episode, as for
+   * groups. At least one threshold is required.
    */
   readonly horizon?: {
     readonly maxXminAgeMs?: number;
@@ -38,55 +38,55 @@ export interface OutboxStallWatchOptions {
 
 const positive = (field: string, value: number): void => {
   if (!Number.isInteger(value) || value < 1 || value > TIMER_MAX_DELAY_MS) {
-    throw new OutboxConfigError(field, `ожидалось целое от 1 до ${TIMER_MAX_DELAY_MS}`);
+    throw new OutboxConfigError(field, `expected an integer from 1 to ${TIMER_MAX_DELAY_MS}`);
   }
 };
 
 /**
- * Уведомления о застрявшей доставке — для инсталляций, где людям сообщает сам
- * сервис, а не правила Prometheus. Сигнал — один на эпизод, а не на каждую
- * неудачу:
+ * Stalled delivery notices: for installations where the service itself tells
+ * people, not Prometheus rules. One signal per episode, not per
+ * failure:
  *
- *  - старейшее PENDING группы ждёт дольше её `lagMs` — `stalled` (напоминание
- *    не чаще `repeatMs`), разошлось — `recovered`. Группы — по типам: у типов
- *    с разными получателями разная норма (очередь, которая штатно пуста, и
- *    очередь, где отсрочка — норма), и общий порог либо будил бы зря, либо
- *    молчал;
- *  - число DEAD выросло — `dead-letters`. Отсчёт — с первого наблюдения
- *    процесса: старые DEAD после рестарта не пересылаются (их никто не удаляет
- *    сам, и каждый деплой повторял бы одно и то же).
+ *  - the oldest PENDING of a group waits longer than its `lagMs`: `stalled` (a reminder
+ *    at most every `repeatMs`); once cleared: `recovered`. Groups are by type: types
+ *    with different receivers have different norms (a queue that is normally empty, and
+ *    a queue where deferral is the norm), and a shared threshold would either wake people for nothing or
+ *    stay silent;
+ *  - the DEAD count grew: `dead-letters`. The count starts from the first observation
+ *    of the process: old DEAD are not resent after a restart (nobody removes them
+ *    by themselves, and every deploy would repeat the same thing).
  *
- * Состояние — в памяти процесса: при нескольких репликах уведомит каждая.
- * Отказ и молчание канала наблюдение не роняют — запись в журнал.
+ * The state is in process memory: with several replicas, each one notifies.
+ * A failure or silence of the channel does not crash the watch: a log entry.
  *
- * Эпизод отмечается только после ОТВЕТА канала: не дошедшая отправка
- * (отказ или молчание дольше `sendTimeoutMs`) повторяется на следующем
- * наблюдении, а не через `repeatMs`, и прирост DEAD при этом не теряется.
- * Молчание считается «не отправлено»: уведомление, дошедшее после потолка,
- * даст дубль — он дешевле пропуска.
+ * An episode is marked only after the channel ANSWERS: a send that did not get through
+ * (a failure or silence longer than `sendTimeoutMs`) is repeated on the next
+ * observation, not after `repeatMs`, and the DEAD growth is not lost meanwhile.
+ * Silence counts as "not sent": a notice that arrives after the ceiling
+ * gives a duplicate, which is cheaper than a miss.
  */
 export class OutboxStallWatch {
   private readonly _logger: OutboxLogger;
 
-  /** Когда писали о застое группы; нет записи — эпизода нет. */
+  /** When a group's stall was reported; no entry means no episode. */
   private readonly _notifiedAt = new Map<string, number>();
 
   private _deadReported: number | null = null;
 
   private _deadNotifiedAt: number | null = null;
 
-  /** Эпизоды горизонта: когда писали; нет записи — эпизода нет. */
+  /** Horizon episodes: when they were reported; no entry means no episode. */
   private readonly _horizonNotifiedAt = new Map<'horizon' | 'claim-head', number>();
 
   public constructor(private readonly _options: OutboxStallWatchOptions) {
     const names = Object.keys(_options.groups);
     if (names.length === 0) {
-      throw new OutboxConfigError('groups', 'пустой набор групп');
+      throw new OutboxConfigError('groups', 'empty group set');
     }
     for (const name of names) {
       const group = _options.groups[name];
       if (group === undefined || group.eventTypes.length === 0) {
-        throw new OutboxConfigError(`groups[${name}].eventTypes`, 'пустой список типов');
+        throw new OutboxConfigError(`groups[${name}].eventTypes`, 'empty type list');
       }
       positive(`groups[${name}].lagMs`, group.lagMs);
     }
@@ -98,7 +98,7 @@ export class OutboxStallWatch {
       if (limits.length === 0) {
         throw new OutboxConfigError(
           'horizon',
-          'ни одного порога: задайте maxXminAgeMs, maxXminAgeXids или maxClaimHeadBuffers',
+          'no threshold at all: set maxXminAgeMs, maxXminAgeXids or maxClaimHeadBuffers',
         );
       }
       for (const [field, value] of limits) {
@@ -108,19 +108,19 @@ export class OutboxStallWatch {
     this._logger = _options.logger ?? consoleOutboxLogger;
   }
 
-  /** Типы групп — аргумент `OutboxStore.backlogStats`. */
+  /** Group types: the argument of `OutboxStore.backlogStats`. */
   public watchedGroups(): Record<string, readonly string[]> {
     return Object.fromEntries(
       Object.entries(this._options.groups).map(([name, group]) => [name, [...group.eventTypes]]),
     );
   }
 
-  /** Нужен ли этому наблюдению горизонт (`OutboxMaintenance` тогда его снимает). */
+  /** Whether this watch needs the horizon (`OutboxMaintenance` then reads it). */
   public wantsHorizon(): boolean {
     return this._options.horizon !== undefined;
   }
 
-  /** Горизонт очистки: эпизод «держится» и эпизод «голова индекса дорогая». */
+  /** The cleanup horizon: the "held" episode and the "index head is expensive" episode. */
   public async observeHorizon(horizon: OutboxHorizon, now: number): Promise<void> {
     const limits = this._options.horizon;
     if (limits === undefined) {
@@ -161,13 +161,13 @@ export class OutboxStallWatch {
     }
   }
 
-  /** Итог опроса backlog'а: эпизоды групп и рост DEAD. `now` — миллисекунды эпохи. */
+  /** Result of a backlog poll: group episodes and DEAD growth. `now` is epoch milliseconds. */
   public async observe(stats: OutboxBacklogStats, now: number): Promise<void> {
-    // Негодное now (часы вернули Invalid Date) делало бы отставание NaN, и
-    // каждый эпизод снимался бы ложным recovered.
+    // An unusable now (the clock returned Invalid Date) would make the lag NaN, and
+    // every episode would be cleared with a false recovered.
     if (!Number.isFinite(now)) {
       throw new RangeError(
-        `outbox.stallWatch.observe: now — миллисекунды эпохи, получено ${outboxValueText(now)}`,
+        `outbox.stallWatch.observe: now — expected epoch milliseconds, got ${outboxValueText(now)}`,
       );
     }
     for (const [name, group] of Object.entries(this._options.groups)) {
@@ -186,14 +186,14 @@ export class OutboxStallWatch {
     const lagMs = oldest === null ? 0 : now - oldest.getTime();
     const notifiedAt = this._notifiedAt.get(name);
     const groupPending = stats.pendingByGroup?.[name] ?? null;
-    // Время ожидания не определилось (`±infinity` в колонке — Invalid Date):
-    // «не смогли определить» — застой, а не «разошлось»; иначе эпизод снимался
-    // бы ложным recovered.
+    // The wait time could not be determined (`±infinity` in the column gives Invalid Date):
+    // "could not determine" is a stall, not "cleared"; otherwise the episode would be cleared
+    // with a false recovered.
     const unknown = Number.isNaN(lagMs);
     if (unknown) {
       this._logger.warn(
-        `[outbox] группа ${name}: время ожидания старейшего PENDING не определилось (${outboxValueText(oldest)}) — ` +
-          'считаю застоем; ищите ±infinity в next_attempt_at / created_at',
+        `[outbox] group ${name}: the wait time of the oldest PENDING could not be determined (${outboxValueText(oldest)}); ` +
+          'treating it as a stall; look for ±infinity in next_attempt_at / created_at',
       );
     }
 
@@ -227,7 +227,7 @@ export class OutboxStallWatch {
     }
   }
 
-  /** Эпизод с одним сигналом: начало, напоминание не чаще `repeatMs`, окончание. */
+  /** An episode with one signal: start, a reminder at most every `repeatMs`, end. */
   private async _episode(
     key: 'horizon' | 'claim-head',
     active: boolean,
@@ -261,8 +261,8 @@ export class OutboxStallWatch {
     if (this._deadNotifiedAt !== null && now - this._deadNotifiedAt < this._options.repeatMs) {
       return;
     }
-    // Точка отсчёта двигается только после ответа канала: иначе прирост
-    // не дошедшего уведомления терялся бы навсегда.
+    // The reference point moves only after the channel answers: otherwise the growth
+    // of a notice that did not get through would be lost forever.
     const added = dead - this._deadReported;
     if (await this._send({ kind: OUTBOX_STALL_NOTICE.deadLetters, added, total: dead })) {
       this._deadReported = dead;
@@ -270,23 +270,23 @@ export class OutboxStallWatch {
     }
   }
 
-  /** Дошло ли: канал ответил успехом в пределах `sendTimeoutMs`. */
+  /** Whether it got through: the channel answered with success within `sendTimeoutMs`. */
   private async _send(notice: OutboxStallNotice): Promise<boolean> {
     let timer: NodeJS.Timeout | undefined;
     let expired = false;
     const sending = Promise.resolve().then(() => this._options.notify(notice));
-    // Отказ, пришедший ПОСЛЕ потолка, гонка уже не видит: без своего
-    // обработчика он не попал бы в журнал (и стал бы необработанным отказом).
+    // A failure that comes AFTER the ceiling is no longer seen by the race: without its own
+    // handler it would not reach the log (and would become an unhandled rejection).
     sending.catch((error: unknown) => {
       if (expired) {
         this._logger.warn(
-          `[outbox] уведомление ${notice.kind} отказало после потолка ${this._options.sendTimeoutMs} мс: ` +
+          `[outbox] notice ${notice.kind} failed after the ceiling of ${this._options.sendTimeoutMs} ms: ` +
             outboxErrorText(error),
         );
       }
     });
     try {
-      // Исход гонки — «канал ответил», а не ошибка: ждать канал без предела нельзя.
+      // The race outcome is "the channel answered", not an error: waiting for the channel without a limit is not allowed.
       const answered = await Promise.race([
         sending.then(() => true),
         new Promise<boolean>((resolve) => {
@@ -297,12 +297,12 @@ export class OutboxStallWatch {
       if (!answered) {
         expired = true;
         this._logger.warn(
-          `[outbox] канал уведомлений не ответил за ${this._options.sendTimeoutMs} мс (${notice.kind})`,
+          `[outbox] the notification channel did not answer within ${this._options.sendTimeoutMs} ms (${notice.kind})`,
         );
       }
       return answered;
     } catch (error) {
-      this._logger.warn(`[outbox] уведомление ${notice.kind} не отправлено: ${outboxErrorText(error)}`);
+      this._logger.warn(`[outbox] notice ${notice.kind} not sent: ${outboxErrorText(error)}`);
       return false;
     } finally {
       clearTimeout(timer);

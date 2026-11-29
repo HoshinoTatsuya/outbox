@@ -1,21 +1,21 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Состояние события — значения колонки `status` (varchar(16)). Значения лежат
- * в таблице, поэтому после выкатки не меняются.
+ * Event state: the values of the `status` column (varchar(16)). The values live
+ * in the table, so they do not change after a rollout.
  */
 export const OUTBOX_STATUS = {
-  /** Ждёт доставки (или вернулось после неудачи, отсрочки, окна слияния). */
+  /** Waiting for delivery (or back after a failure, a deferral, a coalescing window). */
   pending: 'pending',
-  /** Захвачено проходом релея; `claimed_by` — токен захвата. */
+  /** Claimed by a relay pass; `claimed_by` is the claim token. */
   dispatching: 'dispatching',
-  /** Доставлено. Удаляется прунингом после ретеншна. */
+  /** Delivered. Removed by pruning after retention. */
   published: 'published',
-  /** Исчерпаны попытки и срок жизни — ждёт ручного разбора, прунинг не трогает. */
+  /** Attempts and lifetime exhausted: waits for manual triage, pruning does not touch it. */
   dead: 'dead',
   /**
-   * Получатель отказал окончательно (опция `rejected`): повтор вернул бы тот же
-   * ответ, разбирать руками нечего — удаляется прунингом вместе с PUBLISHED.
+   * The receiver refused for good (the `rejected` option): a retry would return the same
+   * answer, there is nothing to triage by hand, so it is removed by pruning together with PUBLISHED.
    */
   rejected: 'rejected',
 } as const;

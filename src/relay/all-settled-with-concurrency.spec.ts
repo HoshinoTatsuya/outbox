@@ -1,11 +1,11 @@
 import { allSettledWithConcurrency } from './all-settled-with-concurrency';
 
 describe('allSettledWithConcurrency', () => {
-  it('исходы — в порядке входа; отказ не останавливает остальные', async () => {
+  it('outcomes are in input order; a failure does not stop the others', async () => {
     const results = await allSettledWithConcurrency([3, 1, 2, 0], 2, async (n) => {
       await new Promise((resolve) => setTimeout(resolve, n * 5));
       if (n === 2) {
-        throw new Error('два');
+        throw new Error('two');
       }
       return n * 10;
     });
@@ -13,12 +13,12 @@ describe('allSettledWithConcurrency', () => {
     expect(results.map((r) => (r.status === 'fulfilled' ? r.value : (r.reason as Error).message))).toEqual([
       30,
       10,
-      'два',
+      'two',
       0,
     ]);
   });
 
-  it('скользящее окно: в полёте не больше limit, место освобождается сразу (медленная задача не держит остальные)', async () => {
+  it('sliding window: at most limit in flight, a slot frees at once (a slow task does not hold the others)', async () => {
     let inFlight = 0;
     let peak = 0;
     const finished: number[] = [];
@@ -48,7 +48,7 @@ describe('allSettledWithConcurrency', () => {
     expect({ peak, beforeSlow }).toEqual({ peak: 2, beforeSlow: [1, 2, 3, 4] });
   });
 
-  it('пустой вход — без вызовов', async () => {
+  it('empty input makes no calls', async () => {
     const fn = jest.fn(async () => 1);
 
     await expect(allSettledWithConcurrency([], 5, fn)).resolves.toEqual([]);

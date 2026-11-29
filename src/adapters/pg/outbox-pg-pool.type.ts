@@ -1,10 +1,10 @@
 import type { OutboxPgQueryable } from './outbox-pg-queryable.type';
 
 /**
- * Пул pg — структурно: выдаёт соединение для транзакции. `on`/`removeListener`
- * — у соединения pg (`PoolClient`) они есть: пока соединение выдано, pg-pool
- * снимает свой обработчик `'error'`, и обрыв сервером без нашего обработчика
- * роняет процесс. Соединение без событий (своя обёртка) их может не иметь.
+ * A pg pool, structurally: it hands out a connection for a transaction. `on`/`removeListener`:
+ * a pg connection (`PoolClient`) has them: while the connection is checked out, pg-pool
+ * removes its own `'error'` handler, and a server disconnect without our handler
+ * crashes the process. A connection without events (a custom wrapper) may lack them.
  */
 export interface OutboxPgPool {
   connect(): Promise<

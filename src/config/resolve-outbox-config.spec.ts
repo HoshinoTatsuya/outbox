@@ -10,25 +10,25 @@ import { resolveOutboxConfig } from './resolve-outbox-config';
 const resolve = (options: Partial<OutboxOptions> = {}) =>
   resolveOutboxConfig({ table: 'outbox', ...options });
 
-/** Поле отказа настройки; не отказ — `'принято'`. */
+/** The field of a setting refusal; not a refusal gives `'accepted'`. */
 const refusal = (options: Partial<OutboxOptions>): string => {
   try {
     resolve(options);
-    return 'принято';
+    return 'accepted';
   } catch (error) {
-    return error instanceof OutboxConfigError ? error.field : `другой отказ: ${String(error)}`;
+    return error instanceof OutboxConfigError ? error.field : `another failure: ${String(error)}`;
   }
 };
 
 describe('resolveOutboxConfig', () => {
-  describe('окно перехвата против худшего прохода', () => {
+  describe('reclaim window against the worst pass', () => {
     /**
-     * Отметки ставятся после всего батча, худший проход — ⌈batch / окно⌉ волн
-     * по потолку доставки. Окно меньше прохода — соседняя реплика забирает
-     * ещё идущий батч (при 60 с так и было); намного больше — событие умершей
-     * реплики ждёт возврата дольше нужного.
+     * Marks are set after the whole batch, the worst pass is ⌈batch / window⌉ waves
+     * of the delivery ceiling. A window smaller than a pass means a neighbouring replica takes
+     * a batch that is still running (with 60 s that is what happened); a much larger one means an event of a dead
+     * replica waits longer than needed to come back.
      */
-    it('по умолчанию — 3 минуты: худший проход 160 с плюс волна на отметки', () => {
+    it('by default, 3 minutes: the worst pass of 160 s plus a wave for the marks', () => {
       const config = resolve();
 
       expect({ worstPassMs: config.worstPassMs, reclaimStuckAfterMs: config.reclaimStuckAfterMs }).toEqual({
@@ -43,7 +43,7 @@ describe('resolveOutboxConfig', () => {
       [{ batchSize: 7, dispatchConcurrency: 3, deliveryTimeoutMs: 45_000 }],
       [{ batchSize: 500, dispatchConcurrency: 1_000, deliveryTimeoutMs: 5_000 }],
     ] as Array<[Partial<OutboxOptions>]>)(
-      'выведенное окно — проход плюс запас, не меньше прохода с запасом и не больше двух: %j',
+      'the derived window is a pass plus the margin, not less than a pass with the margin and not more than two: %j',
       (options) => {
         const config = resolve(options);
         const worst = Math.ceil(config.batchSize / config.dispatchConcurrency) * config.deliveryTimeoutMs;
@@ -56,8 +56,8 @@ describe('resolveOutboxConfig', () => {
       },
     );
 
-    it('заданное окно: меньше прохода с запасом и больше двух проходов с запасом — отказ; между — принято', () => {
-      // Проход 160 с, запас на работу базы 10 с.
+    it('a set window: less than a pass with the margin and more than two passes with the margin is refused; in between is accepted', () => {
+      // A pass of 160 s, a margin of 10 s for database work.
       expect({
         equal: refusal({ reclaimStuckAfterMs: 160_000 }),
         belowMargin: refusal({ reclaimStuckAfterMs: 169_999 }),
@@ -69,15 +69,15 @@ describe('resolveOutboxConfig', () => {
       }).toEqual({
         equal: 'reclaimStuckAfterMs',
         belowMargin: 'reclaimStuckAfterMs',
-        withMargin: 'принято',
-        twice: 'принято',
+        withMargin: 'accepted',
+        twice: 'accepted',
         beyond: 'reclaimStuckAfterMs',
         oldDefault: 'reclaimStuckAfterMs',
-        ownMargin: 'принято',
+        ownMargin: 'accepted',
       });
     });
 
-    it('короткий потолок доставки: запас — не одна волна, а reclaimMarginMs', () => {
+    it('short delivery ceiling: the margin is not one wave but reclaimMarginMs', () => {
       const config = resolve({ batchSize: 25, dispatchConcurrency: 25, deliveryTimeoutMs: 500 });
 
       expect({ worstPassMs: config.worstPassMs, reclaimStuckAfterMs: config.reclaimStuckAfterMs }).toEqual({
@@ -87,7 +87,7 @@ describe('resolveOutboxConfig', () => {
     });
   });
 
-  it('значения по умолчанию и опции', () => {
+  it('default values and options', () => {
     const config = resolve();
 
     expect(config).toMatchObject({
@@ -103,8 +103,8 @@ describe('resolveOutboxConfig', () => {
     });
   });
 
-  it('INSERT по умолчанию — ниже предела параметров протокола; больше предела — отказ', () => {
-    // С необязательными колонками (headers, id): худший INSERT — 15 параметров на строку.
+  it('the default INSERT is below the protocol parameter limit; above the limit is refused', () => {
+    // With the optional columns (headers, id): the worst INSERT is 15 parameters per row.
     const columns = OUTBOX_INSERTED_COLUMNS.length + OUTBOX_OPTIONAL_INSERTED_COLUMNS.length;
     const ceiling = Math.floor(POSTGRES_LIMIT.maxBindParameters / columns);
 
@@ -114,12 +114,12 @@ describe('resolveOutboxConfig', () => {
       max: refusal({ insertBatchSize: ceiling }),
       over: refusal({ insertBatchSize: ceiling + 1 }),
     }).toEqual({
-      max: 'принято',
+      max: 'accepted',
       over: 'insertBatchSize',
     });
   });
 
-  it('неверные значения — отказ с именем настройки', () => {
+  it('invalid values are refused with the setting name', () => {
     const cases: Array<[string, Partial<OutboxOptions>]> = [
       ['table', { table: 'Outbox' }],
       ['table', { table: 'out-box' }],
@@ -147,12 +147,12 @@ describe('resolveOutboxConfig', () => {
     ];
 
     expect(cases.map(([, options]) => refusal(options))).toEqual(cases.map(([field]) => field));
-    expect(refusal({ deadAfterMs: 0 })).toBe('принято');
-    expect(refusal({ drainBudgetMs: 0 })).toBe('принято');
-    expect(refusal({ maxPayloadBytes: POSTGRES_LIMIT.maxJsonbBytes })).toBe('принято');
+    expect(refusal({ deadAfterMs: 0 })).toBe('accepted');
+    expect(refusal({ drainBudgetMs: 0 })).toBe('accepted');
+    expect(refusal({ maxPayloadBytes: POSTGRES_LIMIT.maxJsonbBytes })).toBe('accepted');
   });
 
-  it('слияние: пустой набор правил, правило без merge, потолок меньше тишины, ключ вне int4 — отказ', () => {
+  it('coalescing: an empty rule set, a rule without merge, a ceiling below the quiet period, a key outside int4 are refused', () => {
     const merge = (a: unknown): unknown => a;
     const cases: Array<[string, OutboxOptions['coalescing']]> = [
       ['coalescing.rules', { lockNamespace: 1, rules: {} }],
@@ -185,14 +185,14 @@ describe('resolveOutboxConfig', () => {
           rules: { t: { quietMs: 1, maxDelayMs: 1, merge } },
         },
       }),
-    ).toBe('принято');
+    ).toBe('accepted');
   });
 });
 
 describe('outboxBackoffMs', () => {
   const config = { backoffBaseMs: 5_000, backoffMaxMs: 600_000, backoffMultiplier: 2 };
 
-  it('экспонента от базы, крышка до jitter, jitter в [0, база)', () => {
+  it('exponent of the base, cap before jitter, jitter in [0, base)', () => {
     const pauses = [1, 2, 3, 7, 8, 1_000].map((attempts) => outboxBackoffMs(attempts, config, () => 0));
 
     expect(pauses).toEqual([5_000, 10_000, 20_000, 320_000, 600_000, 600_000]);

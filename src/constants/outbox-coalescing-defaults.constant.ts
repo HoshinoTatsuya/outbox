@@ -1,8 +1,8 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Умолчания опции `coalescing`. */
+/** Defaults of the `coalescing` option. */
 export const OUTBOX_COALESCING_DEFAULTS = {
-  /** Разделитель ключа слияния: в varchar типа события нулевого символа не бывает. */
+  /** Coalescing key separator: an event type varchar never contains the NUL character. */
   keySeparator: '\u0000',
 } as const;
 

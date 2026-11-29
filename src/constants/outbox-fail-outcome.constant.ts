@@ -1,12 +1,12 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Чем кончилась отметка неудачи (`OutboxStore.markFailed`). */
+/** How a failure mark ended (`OutboxStore.markFailed`). */
 export const OUTBOX_FAIL_OUTCOME = {
-  /** PENDING с backoff. */
+  /** PENDING with backoff. */
   retry: 'retry',
-  /** DEAD: исчерпаны и попытки, и срок жизни. */
+  /** DEAD: both attempts and lifetime are exhausted. */
   dead: 'dead',
-  /** Строка уже не в нашем захвате — не тронута. */
+  /** The row is no longer in our claim: untouched. */
   stale: 'stale',
 } as const;
 

@@ -5,39 +5,39 @@ import type { OutboxHorizon } from './outbox-horizon.type';
 import type { OutboxMarkOperation } from './outbox-mark-operation.type';
 
 /**
- * Порт метрик. Адаптер (prom-client и т. п.) пишет вызывающий: имена рядов —
- * его. Методы опций необязательны.
+ * The metrics port. The caller writes the adapter (prom-client and so on): the series names are
+ * its own. Option methods are optional.
  */
 export interface OutboxMetrics {
-  /** Исход доставки одного события. */
+  /** Delivery outcome of one event. */
   delivered(eventType: string, result: OutboxDeliveryResult): void;
-  /** Число событий в статусе. */
+  /** The number of events in a status. */
   backlog(status: OutboxBacklogStatus, count: number): void;
-  /** Сколько ждёт старейшее PENDING, секунды; `group` — группа типов (`OutboxStallWatch`). */
+  /** How long the oldest PENDING has been waiting, seconds; `group` is a type group (`OutboxStallWatch`). */
   oldestPendingAge(seconds: number, group?: string): void;
   /**
-   * Сбор backlog'а прошёл (unix, секунды); до первого — момент старта. Без
-   * отметки отказ сбора оставлял бы ряды выше на последнем значении, и
-   * правила застоя читали бы застывшую цифру.
+   * Backlog collection succeeded (unix, seconds); before the first one, the start moment. Without
+   * the mark, a collection failure would leave the series above at the last value, and
+   * stall rules would read a frozen number.
    */
   collected(unixSeconds: number): void;
-  /** События слились (опция `coalescing`). */
+  /** Events were coalesced (the `coalescing` option). */
   coalesced?(stage: OutboxCoalescingStage, count: number): void;
   /**
-   * Отметки прохода, не нашедшие строку в своём захвате: строку перехватили
-   * (проход длиннее окна перехвата) или отметили раньше. Ненулевой ряд —
-   * повод проверить окно перехвата.
+   * Pass marks that did not find the row in their claim: the row was reclaimed
+   * (a pass longer than the reclaim window) or marked earlier. A non-zero series is
+   * a reason to check the reclaim window.
    */
   staleMarks?(operation: OutboxMarkOperation, count: number): void;
   /**
-   * Итог запуска прунинга: удалено и упёрся ли запуск в потолок
-   * (`pruneBatchSize × pruneMaxBatchesPerRun`), оставив доставленные старше
-   * ретеншна. Упор раз за разом — прунинг не успевает, таблица растёт.
+   * Result of a pruning run: deleted, and whether the run hit the ceiling
+   * (`pruneBatchSize × pruneMaxBatchesPerRun`), leaving delivered events older than
+   * retention. Hitting it again and again means pruning does not keep up, the table grows.
    */
   pruned?(deleted: number, capped: boolean): void;
   /**
-   * Горизонт очистки базы и цена головы индекса захвата — на каждом сборе
-   * backlog'а, если метод задан (или задан `horizon` у наблюдения за застоем).
+   * The database cleanup horizon and the cost of the claim index head, on every backlog
+   * collection, if the method is set (or `horizon` is set on the stall watch).
    */
   horizon?(horizon: OutboxHorizon): void;
 }

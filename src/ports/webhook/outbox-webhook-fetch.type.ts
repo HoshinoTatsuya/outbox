@@ -1,8 +1,8 @@
 import type { OutboxWebhookResponse } from './outbox-webhook-response.type';
 
 /**
- * `fetch` вызывающего — структурно (глобальный `fetch`, undici, обёртка с
- * защитой от SSRF): порт не выбирает агента и не ходит в сеть сам.
+ * The caller's `fetch`, structurally (global `fetch`, undici, a wrapper with
+ * SSRF protection): the port does not choose an agent and does not go to the network itself.
  */
 export type OutboxWebhookFetch = (
   url: string,

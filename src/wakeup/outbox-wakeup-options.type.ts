@@ -1,18 +1,18 @@
 import type { OutboxLogger } from '../types/outbox-logger.type';
 import type { OutboxListenClient } from './outbox-listen-client.type';
 
-/** Настройки `OutboxWakeup`. */
+/** `OutboxWakeup` settings. */
 export interface OutboxWakeupOptions {
-  /** Тот же канал, что `notifyChannel` хранилища. */
+  /** The same channel as the store `notifyChannel`. */
   readonly channel: string;
-  /** Новое подключённое соединение (`new Client(…)` + `connect()`); зовётся и при переподключении. */
+  /** A new connected connection (`new Client(…)` + `connect()`); also called on reconnect. */
   readonly connect: () => Promise<OutboxListenClient>;
-  /** Пауза перед переподключением после разрыва; по умолчанию 1 с. */
+  /** The pause before reconnecting after a disconnect; 1 s by default. */
   readonly reconnectDelayMs?: number;
   /**
-   * Потолок `connect` и `LISTEN`; по умолчанию 10 с. Без него зависшее
-   * подключение (замёрзшая сеть, пулер без свободных соединений) отключало
-   * пробуждение навсегда — оставался только опрос. По потолку — переподключение.
+   * The ceiling of `connect` and `LISTEN`; 10 s by default. Without it a hung
+   * connect (a frozen network, a pooler without free connections) turned
+   * wakeup off forever, leaving only polling. At the ceiling, a reconnect.
    */
   readonly connectTimeoutMs?: number;
   readonly logger?: OutboxLogger;

@@ -18,9 +18,9 @@ const TABLE = 'ob_wakeup';
 const CHANNEL = 'ob_wakeup_events';
 
 /**
- * Пробуждение по LISTEN на настоящей базе: релей с опросом раз в час
- * доставляет событие сразу после COMMIT — значит, разбудило уведомление, а
- * не тик. Разрыв соединения слушателя — переподключение и снова пробуждения.
+ * Wakeup on LISTEN on a real database: a relay polling once an hour
+ * delivers the event right after COMMIT, so it was the notification that woke it, not
+ * the tick. A listener disconnect gives a reconnect and wakeups again.
  */
 describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
   let database: TestDatabase;
@@ -97,11 +97,11 @@ describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
     return { wakeup, relay, delivered, deliveredCount, enqueue, listening, reconnected };
   };
 
-  it('событие уходит сразу после COMMIT при опросе раз в час; stop закрывает соединение слушателя', async () => {
+  it('the event goes out right after COMMIT with polling once an hour; stop closes the listener connection', async () => {
     const { relay, deliveredCount, enqueue, listening, delivered } = setup();
     relay.start(3_600_000);
     await listening(true);
-    // Слушатель готов: LISTEN выполнен, первое «догоняющее» пробуждение прошло по пустой таблице.
+    // The listener is ready: LISTEN ran, the first "catch-up" wakeup went over an empty table.
     await pause(50);
 
     await enqueue('a');
@@ -114,7 +114,7 @@ describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
     expect(rows).toEqual([{ status: OUTBOX_STATUS.published }]);
   });
 
-  it('разрыв соединения слушателя (pg_terminate_backend) — переподключение, события снова будят релей', async () => {
+  it('a listener disconnect (pg_terminate_backend) gives a reconnect, events wake the relay again', async () => {
     const { relay, deliveredCount, enqueue, listening, reconnected } = setup();
     relay.start(3_600_000);
     await listening(true);
@@ -133,11 +133,11 @@ describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
     await relay.stop();
 
     expect(logger.warn.mock.calls.map(([text]) => String(text))).toContainEqual(
-      expect.stringContaining('соединение потеряно'),
+      expect.stringContaining('connection lost'),
     );
   });
 
-  it('событие, записанное ДО подписки, уходит сразу после LISTEN, а не по тику', async () => {
+  it('an event written BEFORE the subscription goes out right after LISTEN, not on the tick', async () => {
     const { relay, deliveredCount, enqueue, delivered } = setup();
     await enqueue('before-start');
 
@@ -148,7 +148,7 @@ describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
     expect(delivered).toEqual(['before-start']);
   });
 
-  /** Соединение-подделка: LISTEN отвечает, когда скажет проверка. */
+  /** A fake connection: LISTEN answers when the check says so. */
   const fakeClient = (listen: Promise<void>): OutboxListenClient => ({
     query: () => listen,
     on: () => undefined,
@@ -161,7 +161,7 @@ describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
     return condition();
   };
 
-  it('close при живом подписчике, затем новая подписка — соединение открывается снова', async () => {
+  it('close with a live subscriber, then a new subscription: the connection opens again', async () => {
     let connects = 0;
     const wakeup = new OutboxWakeup({
       channel: CHANNEL,
@@ -183,7 +183,7 @@ describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
     expect({ connects, listening, woken }).toEqual({ connects: 2, listening: true, woken: ['wake'] });
   });
 
-  it('close, пока идёт LISTEN, — после закрытия ни одного пробуждения', async () => {
+  it('close while LISTEN is running: not a single wakeup after the close', async () => {
     let answer: () => void = () => undefined;
     const listen = new Promise<void>((resolve) => {
       answer = resolve;
@@ -208,7 +208,7 @@ describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
     });
   });
 
-  it('connect не отвечает — по потолку connectTimeoutMs переподключение, позднее соединение закрывается', async () => {
+  it('connect does not answer: at the connectTimeoutMs ceiling a reconnect, the late connection is closed', async () => {
     let connects = 0;
     let lateEnded = 0;
     let lateConnect: (client: OutboxListenClient) => void = () => undefined;
@@ -243,7 +243,7 @@ describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
     expect({ listening, connects, lateEnded }).toEqual({ listening: true, connects: 2, lateEnded: 1 });
   });
 
-  it('LISTEN не отвечает — по потолку соединение снимается и открывается новое', async () => {
+  it('LISTEN does not answer: at the ceiling the connection is dropped and a new one is opened', async () => {
     let connects = 0;
     let ended = 0;
     const wakeup = new OutboxWakeup({
@@ -272,7 +272,7 @@ describeDb('OutboxWakeup: LISTEN/NOTIFY', () => {
     expect({ listening, connects, ended }).toEqual({ listening: true, connects: 2, ended: 1 });
   });
 
-  it('неверный канал и период переподключения — отказ настройки', () => {
+  it('an invalid channel and reconnect period are a setting refusal', () => {
     expect(() => new OutboxWakeup({ channel: 'Bad Channel', connect: async () => ({}) as never })).toThrow(
       'channel',
     );

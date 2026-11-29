@@ -3,10 +3,10 @@ import type { OutboxDelivery } from '../types/outbox-delivery.type';
 import type { OutboxDeliveryPort } from '../types/outbox-delivery-port.type';
 
 /**
- * Доставка или отказ по потолку — что наступит раньше. По потолку сигнал
- * доставки прерывается, а проход её больше НЕ ждёт: ответ, который не придёт,
- * не держит проход (а single-flight — всю доставку процесса). Синхронный бросок
- * доставки — обычный отказ. Таймер снимается при любом исходе.
+ * Delivery or a failure at the ceiling, whichever comes first. At the ceiling the delivery
+ * signal is aborted and the pass NO LONGER waits for it: an answer that never comes
+ * does not hold the pass (and single-flight, all delivery of the process). A synchronous throw
+ * of the delivery is an ordinary failure. The timer is cleared on any outcome.
  */
 export const withinCeiling = async (
   deliver: OutboxDeliveryPort,
@@ -17,8 +17,8 @@ export const withinCeiling = async (
   const controller = new AbortController();
   let timer: NodeJS.Timeout | undefined;
   let onStop: (() => void) | undefined;
-  // Остановка релея по дедлайну: сигнал доставки прерывается, и проход её не
-  // ждёт — как по потолку.
+  // Relay stop at the deadline: the delivery signal is aborted, and the pass does not
+  // wait for it, as at the ceiling.
   const stopped = new Promise<never>((_resolve, reject) => {
     if (stopping === undefined) {
       return;

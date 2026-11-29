@@ -31,7 +31,7 @@ describe('groupForDispatch', () => {
     message('5', 'plain', 'k', ['q']),
   ];
 
-  it('события одного ключа типа с правилом — один запрос со слитым payload; прочие — по одному; порядок — по первому событию', () => {
+  it('events of one key of a type with a rule give one request with the merged payload; others one by one; the order follows the first event', () => {
     const deliveries = groupForDispatch(batch, {
       lockNamespace: 1,
       rules: { m: { quietMs: 1, maxDelayMs: 1, merge } },
@@ -52,7 +52,7 @@ describe('groupForDispatch', () => {
     ]);
   });
 
-  it('без опции слияния — запрос на каждое событие', () => {
+  it('without the coalescing option, a request per event', () => {
     expect(groupForDispatch(batch, null).map((d) => d.messages.map((m) => m.id))).toEqual([
       ['1'],
       ['2'],

@@ -1,8 +1,8 @@
 import { OUTBOX_COALESCING_DEFAULTS } from '../constants/outbox-coalescing-defaults.constant';
 
 /**
- * Ключ слияния: тип события и агрегат через разделитель (`coalescing.keySeparator`,
- * по умолчанию нулевой символ — в типе события его не бывает).
+ * Coalescing key: the event type and the aggregate through the separator (`coalescing.keySeparator`,
+ * by default the NUL character, which never occurs in an event type).
  */
 export const coalescingKey = (
   eventType: string,

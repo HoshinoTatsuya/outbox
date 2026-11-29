@@ -1,7 +1,7 @@
 import { OutboxConfigError } from '../errors/outbox-config.error';
 import { outboxValueText } from '../errors/outbox-value-text';
 
-/** Значение из словаря или не задано (`null`); прочее — отказ. */
+/** A value from the dictionary or not set (`null`); anything else is refused. */
 export const oneOf = <T extends string>(
   field: string,
   value: T | undefined,
@@ -13,7 +13,7 @@ export const oneOf = <T extends string>(
   if (!allowed.includes(value)) {
     throw new OutboxConfigError(
       field,
-      `ожидалось одно из ${allowed.join(', ')}, получено ${outboxValueText(value)}`,
+      `expected one of ${allowed.join(', ')}, got ${outboxValueText(value)}`,
     );
   }
   return value;

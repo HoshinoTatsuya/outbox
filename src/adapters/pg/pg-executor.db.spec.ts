@@ -17,11 +17,11 @@ import { withPgTransaction } from './with-pg-transaction';
 const NOW = new Date('2026-11-01T12:00:00.000Z');
 
 /**
- * Хранилище без drizzle у потребителя: pg Pool напрямую. Зона процесса —
- * Москва, сервера — UTC: naive-колонка обязана получить стенное время
- * процесса, как и через drizzle.
+ * The store without drizzle on the consumer side: a pg Pool directly. The process zone is
+ * Moscow, the server zone is UTC: a naive column must get the wall time of the
+ * process, as through drizzle.
  */
-describeDb('pg-адаптер: хранилище поверх pg без drizzle', () => {
+describeDb('pg adapter: the store on top of pg without drizzle', () => {
   let database: TestDatabase;
 
   beforeAll(async () => {
@@ -37,7 +37,7 @@ describeDb('pg-адаптер: хранилище поверх pg без drizzle
   it.each([
     ['ob_pg_naive', '2026-11-01 15:00:00'],
     ['ob_pg_zoned', '2026-11-01 12:00:00+00'],
-  ])('%s: запись в транзакции, захват, отметки — время как через drizzle (%s)', async (table, stored) => {
+  ])('%s: write in a transaction, claim, marks; time as through drizzle (%s)', async (table, stored) => {
     const store = new OutboxStore(pgExecutor(database.pool), { table });
 
     const result = await withPgTransaction(database.pool, (tx) =>
@@ -45,7 +45,7 @@ describeDb('pg-адаптер: хранилище поверх pg без drizzle
     );
     const batch = await store.claimBatch(10, NOW);
     const [message] = batch;
-    const failed = await store.markFailed(message as NonNullable<typeof message>, 'отказ', NOW);
+    const failed = await store.markFailed(message as NonNullable<typeof message>, 'failure', NOW);
 
     const { rows } = await database.pool.query<{ created: string; status: string; next: string }>(
       `SELECT created_at::text AS created, status, (next_attempt_at - created_at)::text AS next FROM ${table}`,
@@ -58,7 +58,7 @@ describeDb('pg-адаптер: хранилище поверх pg без drizzle
     ]);
   });
 
-  it('откат: бросок работы и tx.rollback() — ничего не записано, соединение вернулось в пул', async () => {
+  it('rollback: a work throw and tx.rollback() write nothing, the connection went back to the pool', async () => {
     const store = new OutboxStore(pgExecutor(database.pool), { table: 'ob_pg_naive' });
     await database.pool.query('TRUNCATE ob_pg_naive');
     const event = { aggregateType: 'a', aggregateId: 'y', eventType: 't', payload: {} };
@@ -66,7 +66,7 @@ describeDb('pg-адаптер: хранилище поверх pg без drizzle
     const thrown = await rejectionOf(
       withPgTransaction(database.pool, async (tx) => {
         await store.enqueue(tx, [event], NOW);
-        throw new Error('сбой работы');
+        throw new Error('work failure');
       }),
     );
     const rolledBack = await rejectionOf(
@@ -76,7 +76,7 @@ describeDb('pg-адаптер: хранилище поверх pg без drizzle
       }),
     );
 
-    expect((thrown as Error).message).toBe('сбой работы');
+    expect((thrown as Error).message).toBe('work failure');
     expect(rolledBack).toBeInstanceOf(OutboxPgRollbackError);
     expect((await database.pool.query('SELECT count(*)::int AS n FROM ob_pg_naive')).rows).toEqual([
       { n: 0 },
@@ -84,17 +84,17 @@ describeDb('pg-адаптер: хранилище поверх pg без drizzle
     expect(database.pool.idleCount).toBe(database.pool.totalCount);
   });
 
-  it('BEGIN не прошёл (соединение отдали пулу в прерванной транзакции) — соединение уничтожается, следующий вызов работает', async () => {
+  it('BEGIN failed (the connection was released to the pool in an aborted transaction): the connection is destroyed, the next call works', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
-      // Чужой код вернул соединение пулу посреди прерванной транзакции, без ROLLBACK.
+      // Foreign code returned the connection to the pool in the middle of an aborted transaction, without ROLLBACK.
       const dirty = await pool.connect();
       const { rows } = await dirty.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
       await dirty.query('BEGIN');
       await dirty.query('SELECT 1/0').catch(() => undefined);
       dirty.release();
 
-      const failed = await rejectionOf(withPgTransaction(pool, async () => 'не дошло'));
+      const failed = await rejectionOf(withPgTransaction(pool, async () => 'never reached'));
       const next = await withPgTransaction(pool, async (tx) => {
         const result = await tx.execute('SELECT pg_backend_pid() AS pid');
         return (result.rows[0] as { pid: number }).pid;

@@ -36,8 +36,8 @@ const message = (label: string, extra: Partial<NewOutboxMessage> = {}): NewOutbo
   ...extra,
 });
 
-/** Возможности сверх базового пути — на настоящем Postgres под ролью приложения. */
-describeDb('OutboxStore: возможности', () => {
+/** Features beyond the basic path, on a real Postgres under the application role. */
+describeDb('OutboxStore: features', () => {
   let database: TestDatabase;
 
   const pool = () => database.pool;
@@ -64,10 +64,10 @@ describeDb('OutboxStore: возможности', () => {
     await pool().query(`TRUNCATE ${TABLE}, ${HEADERS_TABLE}`);
   });
 
-  describe('идемпотентная запись по id', () => {
+  describe('idempotent write by id', () => {
     const ID = '6f1c8a2e-3b4d-4c5e-8f90-a1b2c3d4e5f6';
 
-    it('событие с уже записанным id не пишется второй раз — ни в другом вызове, ни в том же', async () => {
+    it('an event with an already written id is not written a second time, neither in another call nor in the same one', async () => {
       const store = storeOf();
 
       const first = await enqueue(store, [message('a', { id: ID }), message('plain')]);
@@ -82,7 +82,7 @@ describeDb('OutboxStore: возможности', () => {
       expect(rowOf(rows, 'a').id).toBe(ID);
     });
 
-    it('два события с одним id в ОДНОМ вызове — пишется ПЕРВОЕ, как между вызовами', async () => {
+    it('two events with one id in ONE call: the FIRST is written, as between calls', async () => {
       const result = await enqueue(storeOf(), [message('first', { id: ID }), message('second', { id: ID })]);
 
       const rows = await read();
@@ -92,7 +92,7 @@ describeDb('OutboxStore: возможности', () => {
       });
     });
 
-    it('негодный id и id у типа со слиянием — отказ до записи', async () => {
+    it('an invalid id and an id on a coalescing type are refused before the write', async () => {
       const coalescing = storeOf({
         coalescing: { lockNamespace: 7, rules: { merged: { quietMs: 1, maxDelayMs: 1, merge: (a) => a } } },
       });
@@ -107,8 +107,8 @@ describeDb('OutboxStore: возможности', () => {
     });
   });
 
-  describe('отложенная доставка deliverAt', () => {
-    it('будущий момент — срок события; прошлый — сразу; захват не берёт событие раньше срока', async () => {
+  describe('delayed delivery deliverAt', () => {
+    it('a future moment is the event time; a past one means at once; the claim does not take the event before its time', async () => {
       const store = storeOf();
 
       await enqueue(store, [
@@ -129,7 +129,7 @@ describeDb('OutboxStore: возможности', () => {
       expect(claimedLater.map((event) => event.aggregateId)).toEqual(['later']);
     });
 
-    it('негодный deliverAt — отказ до записи', async () => {
+    it('an invalid deliverAt is refused before the write', async () => {
       const error = await rejectionOf(
         enqueue(storeOf(), [message('x', { deliverAt: new Date(Number.NaN) })]),
       );
@@ -138,11 +138,11 @@ describeDb('OutboxStore: возможности', () => {
     });
   });
 
-  describe('заголовки события (опция headers)', () => {
+  describe('event headers (the headers option)', () => {
     const headersStore = (deps: OutboxStoreDeps = {}) =>
       storeOf({ table: HEADERS_TABLE, headers: true }, deps);
 
-    it('явные заголовки и контекст зависимости — в колонку и в захват; явные важнее', async () => {
+    it('explicit headers and the dependency context go to the column and the claim; explicit ones take precedence', async () => {
       const store = headersStore({ headers: () => ({ traceparent: TRACEPARENT, tenant: 'ambient', n: 1 }) });
 
       await enqueue(store, [message('a', { headers: { tenant: 'explicit' } }), message('b')]);
@@ -150,12 +150,12 @@ describeDb('OutboxStore: возможности', () => {
 
       expect(Object.fromEntries(claimed.map((event) => [event.aggregateId, event.headers]))).toEqual({
         a: { traceparent: TRACEPARENT, tenant: 'explicit' },
-        // Не-строка из контекста отброшена: заголовки — строки.
+        // A non-string from the context is dropped: headers are strings.
         b: { traceparent: TRACEPARENT, tenant: 'ambient' },
       });
     });
 
-    it('негодный traceparent: явный — отказ, из контекста — отброшен; без опции заголовки — отказ', async () => {
+    it('an invalid traceparent: an explicit one is refused, one from the context is dropped; headers without the option are refused', async () => {
       const errors = [
         await rejectionOf(
           enqueue(headersStore(), [message('bad', { headers: { traceparent: 'nonsense' } })]),
@@ -169,7 +169,7 @@ describeDb('OutboxStore: возможности', () => {
       expect(rowOf(await read(HEADERS_TABLE), 'ambient').headers).toBeNull();
     });
 
-    it('заголовок из контекста с NUL или непарным суррогатом — отброшен, транзакция вызывающего цела', async () => {
+    it('a header from the context with NUL or a lone surrogate is dropped, the caller transaction is intact', async () => {
       const store = headersStore({
         headers: () => ({
           x: 'a\u0000b',
@@ -186,12 +186,12 @@ describeDb('OutboxStore: возможности', () => {
       expect(rowOf(await read(HEADERS_TABLE), 'ambient').headers).toEqual({ tenant: 'ok' });
     });
 
-    it('явный заголовок с NUL или непарным суррогатом (в имени или значении) — RangeError с именем до запроса', async () => {
+    it('an explicit header with NUL or a lone surrogate (in the name or value) gives a RangeError with the name before the query', async () => {
       const cases: Array<[string, Record<string, string>]> = [
-        ['значение NUL', { x: 'a\u0000b' }],
-        ['имя NUL', { 'k\u0000': 'v' }],
-        ['значение суррогат', { y: 'z\ud800' }],
-        ['имя суррогат', { 'w\udc00': 'v' }],
+        ['value NUL', { x: 'a\u0000b' }],
+        ['name NUL', { 'k\u0000': 'v' }],
+        ['value surrogate', { y: 'z\ud800' }],
+        ['name surrogate', { 'w\udc00': 'v' }],
       ];
       const outcomes: Record<string, string> = {};
       for (const [label, headers] of cases) {
@@ -200,17 +200,17 @@ describeDb('OutboxStore: возможности', () => {
       }
 
       expect(outcomes).toEqual({
-        'значение NUL': 'RangeError: outbox: заголовок "x"',
-        'имя NUL': 'RangeError: outbox: заголовок "k\\u0000"',
-        'значение суррогат': 'RangeError: outbox: заголовок "y"',
-        'имя суррогат': 'RangeError: outbox: заголовок "w\\udc00"',
+        'value NUL': 'RangeError: outbox: header "x"',
+        'name NUL': 'RangeError: outbox: header "k\\u0000"',
+        'value surrogate': 'RangeError: outbox: header "y"',
+        'name surrogate': 'RangeError: outbox: header "w\\udc00"',
       });
       expect((await pool().query(`SELECT count(*)::int AS n FROM ${HEADERS_TABLE}`)).rows).toEqual([
         { n: 0 },
       ]);
     });
 
-    it('traceparent версии ff (запрещена W3C): явный — отказ, из контекста — отброшен', async () => {
+    it('traceparent of version ff (forbidden by W3C): an explicit one is refused, one from the context is dropped', async () => {
       const ff = `ff${TRACEPARENT.slice(2)}`;
       const explicit = await rejectionOf(
         enqueue(headersStore(), [message('ff', { headers: { traceparent: ff } })]),
@@ -224,8 +224,8 @@ describeDb('OutboxStore: возможности', () => {
     });
   });
 
-  describe('уведомление о записи (notifyChannel)', () => {
-    it('pg_notify уходит при COMMIT и не уходит при откате; одно на транзакцию', async () => {
+  describe('write notification (notifyChannel)', () => {
+    it('pg_notify goes out on COMMIT and not on rollback; one per transaction', async () => {
       const listener = new Client({ connectionString: database.url });
       await listener.connect();
       const received: string[] = [];
@@ -237,10 +237,10 @@ describeDb('OutboxStore: возможности', () => {
         await database.db
           .transaction(async (tx) => {
             await store.enqueue(tx, [message('rolled-back')], NOW);
-            throw new Error('откат');
+            throw new Error('rollback');
           })
           .catch(() => undefined);
-        // Барьер: уведомления — до ответа на следующий запрос того же соединения.
+        // A barrier: notifications arrive before the answer to the next query on the same connection.
         await listener.query('SELECT 1');
 
         expect(received).toEqual(['outbox_wake']);
@@ -250,17 +250,17 @@ describeDb('OutboxStore: возможности', () => {
     });
   });
 
-  describe('инструменты DEAD', () => {
+  describe('DEAD tools', () => {
     const dead = (label: string, extra: Partial<Seed> = {}): Seed => ({
       label,
       status: OUTBOX_STATUS.dead,
       attempts: 10,
-      lastError: `причина ${label}`,
+      lastError: `reason ${label}`,
       createdAt: at(-60_000),
       ...extra,
     });
 
-    it('показать, вернуть в PENDING и удалить — по фильтру; прочие статусы не трогаются', async () => {
+    it('list, return to PENDING and delete by filter; other statuses are untouched', async () => {
       await put(
         TABLE,
         dead('d1', { eventType: 'pay' }),
@@ -288,7 +288,7 @@ describeDb('OutboxStore: возможности', () => {
       expect(rowOf(rows, 'p').status).toBe(OUTBOX_STATUS.pending);
     });
 
-    it('пустой фильтр и пустые списки — отказ до запроса; все — только all: true', async () => {
+    it('an empty filter and empty lists are refused before the query; all of them only with all: true', async () => {
       await put(TABLE, dead('d1'), dead('d2'));
       const store = storeOf();
 
@@ -297,8 +297,8 @@ describeDb('OutboxStore: возможности', () => {
         await rejectionOf(store.deleteDead({ eventTypes: [] })),
         await rejectionOf(store.deadLetters({ ids: [] })),
         await rejectionOf(store.deleteDead({ errorContains: '' })),
-        // Негодный uuid отказывал изнутри запроса (22P02), а не до него.
-        await rejectionOf(store.deadLetters({ ids: ['6f1c8a2e-3b4d-4c5e-8f90-a1b2c3d4e5f6', 'не-uuid'] })),
+        // An invalid uuid used to fail from inside the query (22P02), not before it.
+        await rejectionOf(store.deadLetters({ ids: ['6f1c8a2e-3b4d-4c5e-8f90-a1b2c3d4e5f6', 'not-a-uuid'] })),
       ];
       const all = await store.deleteDead({ all: true });
 
@@ -314,7 +314,7 @@ describeDb('OutboxStore: возможности', () => {
     });
   });
 
-  it('markDeferred: delayMs не конечное, отрицательное или NaN — RangeError до запроса; Infinity больше не делает событие вечно PENDING', async () => {
+  it('markDeferred: a non-finite, negative or NaN delayMs gives a RangeError before the query; Infinity no longer makes the event PENDING forever', async () => {
     await put(TABLE, { label: 'x', status: OUTBOX_STATUS.pending, createdAt: at(-1_000) });
     const store = storeOf();
     const [claimed] = await store.claimBatch(1, NOW);
@@ -339,7 +339,7 @@ describeDb('OutboxStore: возможности', () => {
     expect(rowOf(await read(), 'x').status).toBe(OUTBOX_STATUS.dispatching);
   });
 
-  it('analyze: статистика таблицы обновляется под ролью приложения — reltuples следует за числом строк', async () => {
+  it('analyze: the table statistics are updated under the application role, reltuples follows the row count', async () => {
     const rows = (from: number) =>
       Array.from({ length: 40 }, (_, i) => ({
         label: `a${from + i}`,
@@ -363,7 +363,7 @@ describeDb('OutboxStore: возможности', () => {
     expect({ first, second: await reltuples() }).toEqual({ first: 40, second: 80 });
   });
 
-  describe('горизонт очистки', () => {
+  describe('cleanup horizon', () => {
     const cycle = async (store: OutboxStore, rounds: number): Promise<void> => {
       for (let round = 0; round < rounds; round += 1) {
         await enqueue(
@@ -376,7 +376,7 @@ describeDb('OutboxStore: возможности', () => {
       }
     };
 
-    it('держатель — сессия с открытой транзакцией: видна, с возрастом и состоянием', async () => {
+    it('the holder is a session with an open transaction: visible, with age and state', async () => {
       const holder = await openTransaction(database.url);
       try {
         await holder.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -399,7 +399,7 @@ describeDb('OutboxStore: возможности', () => {
       await expect(storeOf().horizon()).resolves.toMatchObject({ holder: null, xminAgeXids: null });
     });
 
-    it('держатель под ЧУЖОЙ ролью: горизонт в транзакциях виден и без привилегий, время — нет', async () => {
+    it('a holder under ANOTHER role: the horizon in transactions is visible without privileges, the time is not', async () => {
       const holder = await openTransaction(database.adminUrl);
       try {
         await holder.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -415,7 +415,7 @@ describeDb('OutboxStore: возможности', () => {
       }
     });
 
-    it('длинная транзакция раздувает голову индекса захвата; без держателя и после VACUUM — снова дёшево', async () => {
+    it('a long transaction bloats the claim index head; without a holder and after VACUUM it is cheap again', async () => {
       const store = storeOf();
       const holder = await openTransaction(database.url);
       let held: number;
@@ -431,7 +431,7 @@ describeDb('OutboxStore: возможности', () => {
       await pool().query(`VACUUM ${TABLE}`);
       const released = (await store.horizon()).claimHeadBuffers;
 
-      // 2000 мёртвых версий в голове: каждая — визит в кучу на пустом захвате.
+      // 2000 dead versions in the head: each one is a heap visit on an empty claim.
       expect({ heldIsCostly: held >= 1_000, releasedIsCheap: released <= 10 }).toEqual({
         heldIsCostly: true,
         releasedIsCheap: true,
@@ -439,8 +439,8 @@ describeDb('OutboxStore: возможности', () => {
     });
   });
 
-  describe('порядок внутри агрегата (ordering)', () => {
-    it('захват берёт только старейшее недоставленное событие агрегата; следующее ждёт его исхода', async () => {
+  describe('order within an aggregate (ordering)', () => {
+    it('the claim takes only the oldest undelivered event of an aggregate; the next one waits for its outcome', async () => {
       await put(
         TABLE,
         { label: 'a-1', status: OUTBOX_STATUS.pending, createdAt: at(-3_000), nextAttemptAt: at(-1) },
@@ -457,7 +457,7 @@ describeDb('OutboxStore: возможности', () => {
       const first = await store.claimBatch(10, NOW);
       const whileInFlight = await store.claimBatch(10, NOW);
       const [a1] = first.filter((event) => (event.payload as { label: string }).label === 'a-1');
-      await store.markFailed(a1 as NonNullable<typeof a1>, 'отказ', NOW);
+      await store.markFailed(a1 as NonNullable<typeof a1>, 'failure', NOW);
       const whileOnBackoff = await store.claimBatch(10, at(1));
       const unordered = await storeOf().claimBatch(10, at(1));
 
@@ -470,12 +470,12 @@ describeDb('OutboxStore: возможности', () => {
         first: ['a-1', 'b-1'],
         whileInFlight: [],
         whileOnBackoff: [],
-        // Контроль: без опции следующее событие агрегата обгоняет то, что на повторе.
+        // Control: without the option the next event of the aggregate overtakes the one being retried.
         unordered: ['a-2'],
       });
     });
 
-    it('DEAD не держит очередь агрегата', async () => {
+    it('DEAD does not hold the aggregate queue', async () => {
       await put(
         TABLE,
         { label: 'x', status: OUTBOX_STATUS.dead, createdAt: at(-3_000) },
@@ -489,8 +489,8 @@ describeDb('OutboxStore: возможности', () => {
     });
   });
 
-  describe('справедливость между aggregate_type (fairness)', () => {
-    it('шумный источник с ранним backlog не забирает всю пачку: остальные получают свою долю', async () => {
+  describe('fairness between aggregate_type values (fairness)', () => {
+    it('a noisy source with an early backlog does not take the whole batch: the others get their share', async () => {
       await put(
         TABLE,
         ...Array.from({ length: 50 }, (_, i) => ({

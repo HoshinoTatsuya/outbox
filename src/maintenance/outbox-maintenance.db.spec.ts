@@ -26,8 +26,8 @@ const TABLE = 'ob_maintenance';
 const NOW = new Date('2026-11-01T12:00:00.000Z');
 const at = (offsetMs: number): Date => new Date(NOW.getTime() + offsetMs);
 
-/** Обслуживание на настоящей базе: метрики backlog'а, наблюдение за застоем, прунинг. */
-describeDb('OutboxMaintenance на настоящей базе', () => {
+/** Maintenance on a real database: backlog metrics, stall watch, pruning. */
+describeDb('OutboxMaintenance on a real database', () => {
   let database: TestDatabase;
   let logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock };
   let metrics: {
@@ -63,7 +63,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     metrics = { delivered: jest.fn(), backlog: jest.fn(), oldestPendingAge: jest.fn(), collected: jest.fn() };
   });
 
-  it('collect: backlog по статусам, возраст старейшего (общий и по группам), отметка сбора; группы — из наблюдения за застоем', async () => {
+  it('collect: backlog by status, age of the oldest (overall and per group), the collection mark; groups come from the stall watch', async () => {
     await put(
       { label: 'p-old', status: OUTBOX_STATUS.pending, eventType: 'watched', createdAt: at(-120_000) },
       { label: 'p-new', status: OUTBOX_STATUS.pending, eventType: 'other', createdAt: at(-30_000) },
@@ -104,7 +104,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     ]);
   });
 
-  it('collect: отказ базы — запись в журнал, null, отметки сбора НЕТ (правило свежести видит, что сбор встал)', async () => {
+  it('collect: a database failure gives a log entry, null, and NO collection mark (the freshness rule sees that collection stopped)', async () => {
     const maintenance = maintenanceOf();
     await pool().query(`ALTER TABLE ${TABLE} RENAME TO ${TABLE}_away`);
     let stats: unknown;
@@ -125,7 +125,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     });
   });
 
-  it('prune: доставленные и отклонённые старше ретеншна — батчами до остатка меньше батча; DEAD и свежие остаются', async () => {
+  it('prune: delivered and rejected older than retention, in batches until the rest is smaller than a batch; DEAD and fresh ones stay', async () => {
     const old = at(-OUTBOX_DEFAULTS.publishedRetentionMs - 1);
     await put(
       ...Array.from({ length: 5 }, (_, i) => ({
@@ -158,7 +158,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     });
   });
 
-  it('prune: не больше pruneMaxBatchesPerRun удалений за запуск; запуск во время идущего получает его итог', async () => {
+  it('prune: at most pruneMaxBatchesPerRun deletions per run; a run during a running one gets its result', async () => {
     const old = at(-OUTBOX_DEFAULTS.publishedRetentionMs - 1);
     await put(
       ...Array.from({ length: 6 }, (_, i) => ({
@@ -191,7 +191,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     });
   });
 
-  describe('упор прунинга в потолок запуска', () => {
+  describe('pruning hitting the run ceiling', () => {
     const published = (count: number) => {
       const old = at(-OUTBOX_DEFAULTS.publishedRetentionMs - 1);
       return Array.from({ length: count }, (_, i) => ({
@@ -218,7 +218,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
       };
     };
 
-    it('потолок исчерпан, а старше ретеншна ещё есть — предупреждение и метрика с упором', async () => {
+    it('the ceiling is exhausted and there is more older than retention: a warning and a metric with the hit flag', async () => {
       await put(...published(5));
 
       const outcome = await run();
@@ -226,12 +226,12 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
       expect(outcome).toEqual({
         deleted: 4,
         pruned: [[4, true]],
-        warned: [expect.stringContaining('прунинг упёрся в потолок запуска: удалено 4')],
+        warned: [expect.stringContaining('pruning hit the run ceiling: deleted 4')],
         logged: [],
       });
     });
 
-    it('удалено ровно потолок и больше нечего — не упор: бодрая строка и метрика без упора', async () => {
+    it('deleted exactly the ceiling and nothing more: not a hit, a cheerful line and a metric without the hit flag', async () => {
       await put(...published(4));
 
       const outcome = await run();
@@ -240,18 +240,18 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
         deleted: 4,
         pruned: [[4, false]],
         warned: [],
-        logged: ['[outbox] удалено доставленных событий: 4'],
+        logged: ['[outbox] delivered events deleted: 4'],
       });
     });
 
-    it('удалять нечего — метрика с нулём (ряд существует и без событий), журнал молчит', async () => {
+    it('nothing to delete: a metric with zero (the series exists without events too), the log is silent', async () => {
       const outcome = await run();
 
       expect(outcome).toEqual({ deleted: 0, pruned: [[0, false]], warned: [], logged: [] });
     });
   });
 
-  describe("ANALYZE после всплеска backlog'а", () => {
+  describe('ANALYZE after a backlog spike', () => {
     const run = async (
       counts: number[],
       analyze: () => Promise<void> = async () => undefined,
@@ -284,27 +284,27 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
       return atPending;
     };
 
-    it('ниже порога — нет; на пороге — да; рост меньше factor — нет; в factor раз — да; спад сбрасывает отсчёт', async () => {
+    it('below the threshold: no; at the threshold: yes; growth less than factor: no; factor times: yes; a drop resets the count', async () => {
       await expect(run([2, 3, 5, 6, 1, 3])).resolves.toEqual([3, 6, 3]);
     });
 
-    it('гистерезис: колебание вокруг порога — один ANALYZE; отсчёт сбрасывается только спадом ниже minPending / factor', async () => {
+    it('hysteresis: oscillation around the threshold gives one ANALYZE; the count resets only on a drop below minPending / factor', async () => {
       await expect(run([3, 2, 3, 2, 3, 2, 3])).resolves.toEqual([3]);
       await expect(run([3, 1, 3])).resolves.toEqual([3, 3]);
     });
 
-    it('отказ ANALYZE (права) — одна запись в журнал, дальше не пробуется', async () => {
+    it('an ANALYZE failure (rights) gives one log entry, and it is not tried again', async () => {
       const outcome = await run([3, 6, 12], async () => {
         throw new Error('must be owner of table');
       });
 
       expect(outcome).toEqual([3]);
       expect(logger.warn.mock.calls.map(([text]) => String(text))).toEqual([
-        expect.stringContaining('ANALYZE после всплеска не удался и больше не пробуется: must be owner'),
+        expect.stringContaining('ANALYZE after a spike failed and will not be tried again: must be owner'),
       ]);
     });
 
-    it('неверные пороги — отказ настройки', () => {
+    it('invalid thresholds are a setting refusal', () => {
       const store = new OutboxStore(database.db, { table: TABLE });
 
       expect(() => new OutboxMaintenance({ store, analyzeOnSurge: { minPending: 0, factor: 10 } })).toThrow(
@@ -315,13 +315,13 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
       );
     });
 
-    it('false — выключено', async () => {
+    it('false turns it off', async () => {
       await expect(run([3, 30], undefined, false)).resolves.toEqual([]);
     });
   });
 
-  describe('горизонт очистки в сборе', () => {
-    it('метрика horizon задана — снимок горизонта на каждом сборе; не задана и наблюдению не нужен — не снимается', async () => {
+  describe('cleanup horizon in the collection', () => {
+    it('the horizon metric is set: a horizon snapshot on every collection; not set and not needed by the watch: not read', async () => {
       const horizon = jest.fn();
       const store = new OutboxStore(database.db, { table: TABLE });
       const read = jest.spyOn(store, 'horizon');
@@ -333,7 +333,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
       });
       await withMetric.collect();
       const calls = read.mock.calls.length;
-      // То же хранилище, но обслуживание без метрики горизонта и без наблюдения.
+      // The same store, but maintenance without the horizon metric and without the watch.
       await new OutboxMaintenance({
         store,
         metrics: metrics as unknown as OutboxMetrics,
@@ -347,7 +347,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
       expect({ calls, after: read.mock.calls.length }).toEqual({ calls: 1, after: 1 });
     });
 
-    it('держатель горизонта старше порога — уведомление horizon-held с держателем; отпущен — horizon-released', async () => {
+    it('a horizon holder older than the threshold gives a horizon-held notice with the holder; released gives horizon-released', async () => {
       const notify = jest.fn(async () => undefined);
       const watch = new OutboxStallWatch({
         groups: { all: { eventTypes: ['t'], lagMs: 3_600_000 } },
@@ -360,7 +360,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
       try {
         await holder.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         await holder.query('SELECT 1');
-        // Держатель старше порога в 1 мс: своя роль — время его транзакции видно.
+        // A holder older than a 1 ms threshold: our own role, so the time of its transaction is visible.
         await pause(20);
         await maintenanceOf({}, watch).collect();
       } finally {
@@ -379,7 +379,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     });
   });
 
-  it('start: отметка сбора в момент старта; неверный период и второй запуск — отказ', async () => {
+  it('start: the collection mark at the start moment; an invalid period and a second start are refused', async () => {
     const maintenance = maintenanceOf();
 
     expect(() => maintenance.start({ backlogIntervalMs: 0, pruneIntervalMs: 1_000 })).toThrow(
@@ -389,25 +389,25 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     try {
       expect(metrics.collected.mock.calls).toEqual([[NOW.getTime() / 1_000]]);
       expect(() => maintenance.start({ backlogIntervalMs: 60_000, pruneIntervalMs: 60_000 })).toThrow(
-        'уже запущено',
+        'already started',
       );
     } finally {
       await maintenance.stop();
     }
   });
 
-  it('метрики бросают — сбор возвращает снимок, а не отклоняется (из таймера это уронило бы процесс)', async () => {
+  it('metrics throw: collection returns the snapshot instead of rejecting (from a timer that would crash the process)', async () => {
     await put({ label: 'p', status: OUTBOX_STATUS.pending, createdAt: at(-1_000) });
     for (const method of [metrics.backlog, metrics.oldestPendingAge, metrics.collected]) {
       method.mockImplementation(() => {
-        throw new Error('метка не зарегистрирована');
+        throw new Error('label not registered');
       });
     }
 
     await expect(maintenanceOf().collect()).resolves.toMatchObject({ pending: 1 });
   });
 
-  it('single-flight: сбор, пришедший во время идущего, получает его итог; stop ждёт идущий сбор', async () => {
+  it('single-flight: a collection that comes during a running one gets its result; stop waits for the running collection', async () => {
     const store = new OutboxStore(database.db, { table: TABLE });
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => {
@@ -441,7 +441,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     expect(stopped).toBe(true);
   });
 
-  it('collect: время ожидания не определилось (Invalid Date) — возраст +Inf, а не 0: «не смогли определить» не значит «очередь свежая»', async () => {
+  it('collect: the wait time could not be determined (Invalid Date): age +Inf, not 0; "could not determine" does not mean "the queue is fresh"', async () => {
     const store = new OutboxStore(database.db, { table: TABLE });
     jest.spyOn(store, 'backlogStats').mockResolvedValue({
       pending: 1,
@@ -466,7 +466,7 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     ]);
   });
 
-  it('stop({ deadlineMs }): зависший сбор не держит остановку дольше дедлайна — предупреждение; неверный дедлайн — отказ', async () => {
+  it('stop({ deadlineMs }): a hung collection does not hold the stop longer than the deadline, a warning; an invalid deadline is refused', async () => {
     const store = new OutboxStore(database.db, { table: TABLE });
     jest.spyOn(store, 'backlogStats').mockImplementation(() => new Promise(() => undefined));
     const maintenance = new OutboxMaintenance({
@@ -484,7 +484,9 @@ describeDb('OutboxMaintenance на настоящей базе', () => {
     );
 
     expect(logger.warn.mock.calls.map(([text]) => String(text))).toEqual([
-      expect.stringContaining('остановка обслуживания: идущие сбор или прунинг не завершились за 30 мс'),
+      expect.stringContaining(
+        'maintenance stop: the running collection or pruning did not finish within 30 ms',
+      ),
     ]);
     expect(invalid).toBeInstanceOf(OutboxConfigError);
   });

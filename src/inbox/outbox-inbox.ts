@@ -13,19 +13,19 @@ import type { OutboxInboxOptions } from './outbox-inbox-options.type';
 import type { OutboxInboxOutcome } from './outbox-inbox-outcome.type';
 
 /**
- * Inbox — парная таблица идемпотентного получателя. Доставка outbox — at least
- * once: повтор приходит, когда отметка не прошла, проход длиннее окна
- * перехвата или релей остановлен посреди прохода. Без inbox дедупликацию
- * пишет каждый получатель сам.
+ * Inbox is the companion table of an idempotent receiver. Outbox delivery is at least
+ * once: a repeat comes when a mark failed, a pass was longer than the reclaim
+ * window, or the relay was stopped in the middle of a pass. Without inbox every receiver
+ * writes deduplication itself.
  *
- * `once` пишет строку `(consumer, message_id)` и запускает обработку В ТОЙ ЖЕ
- * транзакции получателя: обработка упала — откатилась и строка, повтор
- * обработает заново; прошла — повтор найдёт строку и обработку пропустит. Два
- * одновременных повтора одного сообщения: второй INSERT ждёт COMMIT первого на
- * уникальном ключе и получает «уже было» — обработка ровно одна.
+ * `once` writes the row `(consumer, message_id)` and runs the processing IN THE SAME
+ * receiver transaction: if processing failed, the row is rolled back too, and a repeat
+ * processes again; if it succeeded, a repeat finds the row and skips processing. Two
+ * simultaneous repeats of one message: the second INSERT waits for the COMMIT of the first on
+ * the unique key and gets "already processed": exactly one processing.
  *
- * Это не exactly-once доставки, а exactly-once ЭФФЕКТА в базе получателя:
- * побочные действия вне её (письмо, HTTP) остаются at least once.
+ * This is not exactly-once delivery, but exactly-once EFFECT in the receiver's database:
+ * side effects outside it (an email, HTTP) stay at least once.
  */
 export class OutboxInbox {
   private readonly _table: SQL;
@@ -42,10 +42,10 @@ export class OutboxInbox {
   }
 
   /**
-   * Обработать сообщение один раз для получателя `consumer`. `tx` — транзакция
-   * получателя (корневая база — отказ: без транзакции строка inbox и эффект
-   * обработки не атомарны). `messageId` — id события outbox (`message.id`) или
-   * любой стабильный ключ сообщения.
+   * Process a message once for consumer `consumer`. `tx` is the receiver
+   * transaction (the root database is refused: without a transaction the inbox row and the
+   * processing effect are not atomic). `messageId` is the outbox event id (`message.id`) or
+   * any stable message key.
    */
   public async once<T>(
     tx: OutboxTransaction,
@@ -55,7 +55,9 @@ export class OutboxInbox {
     now: Date = new Date(),
   ): Promise<OutboxInboxOutcome<T>> {
     if (typeof (tx as { rollback?: unknown } | null)?.rollback !== 'function') {
-      throw new TypeError('outbox.inbox: нужна ТРАНЗАКЦИЯ получателя, а получена база без rollback()');
+      throw new TypeError(
+        'outbox.inbox: a receiver TRANSACTION is required, but got a database without rollback()',
+      );
     }
     OutboxInbox._keys('outbox.inbox.once', consumer, messageId);
     const inserted = await runOutboxQuery(
@@ -65,15 +67,15 @@ export class OutboxInbox {
           VALUES (${consumer}, ${messageId}, ${now})
           ON CONFLICT (consumer, message_id) DO NOTHING`,
     );
-    // Число строк — строго: «не знаю» (исполнитель без rowCount) прочиталось
-    // бы как «уже было», и обработка пропускалась бы молча.
+    // The row count strictly: "do not know" (an executor without rowCount) would read
+    // as "already processed", and processing would be skipped silently.
     if (outboxAffectedRows('inbox', inserted) === 0) {
       return { processed: false };
     }
     return { processed: true, result: await handle() };
   }
 
-  /** Обработано ли сообщение получателем (вне транзакции обработки — только для разбора). Ключи — как у `once`. */
+  /** Whether the message was processed by the consumer (outside the processing transaction, for triage only). Keys as in `once`. */
   public async seen(consumer: string, messageId: string): Promise<boolean> {
     OutboxInbox._keys('outbox.inbox.seen', consumer, messageId);
     const result = await runOutboxQuery(
@@ -85,15 +87,17 @@ export class OutboxInbox {
   }
 
   /**
-   * Удалить отметки старше `before` — до `limit` строк. Срок хранения обязан
-   * быть больше худшего срока повторной доставки (у outbox — `deadAfterMs` плюс
-   * ручная переигровка DEAD): отметка, удалённая раньше повтора, пропустит его.
-   * Строки — `FOR UPDATE SKIP LOCKED`: прунинг нескольких реплик не ждёт строк
-   * друг друга и не сцепляется в deadlock.
+   * Delete marks older than `before`, up to `limit` rows. The retention must
+   * be longer than the worst redelivery delay (for outbox, `deadAfterMs` plus
+   * a manual DEAD replay): a mark deleted before a repeat lets it through.
+   * Rows are taken `FOR UPDATE SKIP LOCKED`: pruning on several replicas does not wait for
+   * each other's rows and does not lock into a deadlock.
    */
   public async prune(before: Date, limit = 5_000): Promise<number> {
     if (!Number.isInteger(limit) || limit < 1 || limit > POSTGRES_LIMIT.int4Max) {
-      throw new RangeError(`outbox.inbox.prune: limit — целое ≥ 1, получено ${outboxValueText(limit)}`);
+      throw new RangeError(
+        `outbox.inbox.prune: limit — expected an integer ≥ 1, got ${outboxValueText(limit)}`,
+      );
     }
     const result = await runOutboxQuery(
       'inbox',
@@ -108,7 +112,7 @@ export class OutboxInbox {
     return outboxAffectedRows('inbox', result);
   }
 
-  /** Ключи inbox — непустые строки до длины колонки, без NUL; отказ до запроса. */
+  /** Inbox keys are non-empty strings up to the column length, without NUL; refused before the query. */
   private static _keys(method: string, consumer: unknown, messageId: unknown): void {
     outboxTextField(method, 'consumer', consumer, OUTBOX_COLUMN_LENGTH.inboxKey, 1);
     outboxTextField(method, 'messageId', messageId, OUTBOX_COLUMN_LENGTH.inboxKey, 1);

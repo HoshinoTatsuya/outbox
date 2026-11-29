@@ -7,15 +7,15 @@ import { OutboxConfigError } from './outbox-config.error';
 import { outboxValueText } from './outbox-value-text';
 
 /**
- * Класс «`String(значение)` без защиты»: значение, которое не приводится к
- * строке, в тексте отказа подменяло свой отказ на TypeError «Cannot convert
- * object to primitive value» — без имени поля, а в обработке отказа — обрывом
- * пути, который обязан завершиться.
+ * The class "`String(value)` without protection": a value that cannot be converted to a
+ * string, in a failure text, replaced its own failure with the TypeError "Cannot convert
+ * object to primitive value" without the field name, and in failure handling it cut off the
+ * path that must complete.
  */
-describe('outboxValueText и тексты отказов из него', () => {
+describe('outboxValueText and the failure texts built from it', () => {
   const opaque = (): unknown => Object.create(null);
 
-  it('приводит к строке то, на чём String бросает: объект без прототипа, бросающий toString и Proxy', () => {
+  it('converts to a string what String throws on: an object without a prototype, a throwing toString and a Proxy', () => {
     const throwingToString = {
       toString: () => {
         throw new Error('toString');
@@ -25,7 +25,7 @@ describe('outboxValueText и тексты отказов из него', () => {
       {},
       {
         get: () => {
-          throw new Error('ловушка');
+          throw new Error('trap');
         },
       },
     );
@@ -35,16 +35,16 @@ describe('outboxValueText и тексты отказов из него', () => {
       outboxValueText(throwingToString),
       outboxValueText(hostile),
       outboxValueText(7),
-    ]).toEqual(['[object Object]', '[object Object]', '[значение не приводится к строке]', '7']);
+    ]).toEqual(['[object Object]', '[object Object]', '[value cannot be converted to a string]', '7']);
   });
 
-  it('настройка с непреобразуемым значением — OutboxConfigError с именем поля, а не TypeError', () => {
+  it('a setting with an unconvertible value gives OutboxConfigError with the field name, not a TypeError', () => {
     const fieldOf = (options: Partial<OutboxOptions>): string => {
       try {
         resolveOutboxConfig({ table: 'outbox', ...options });
-        return 'принято';
+        return 'accepted';
       } catch (error) {
-        return error instanceof OutboxConfigError ? error.field : `другой отказ: ${(error as Error).name}`;
+        return error instanceof OutboxConfigError ? error.field : `another failure: ${(error as Error).name}`;
       }
     };
 
@@ -54,13 +54,13 @@ describe('outboxValueText и тексты отказов из него', () => {
     ]).toEqual(['maxAttempts', 'backoffMultiplier']);
   });
 
-  it('событие с непреобразуемыми maxAttempts, id и deliverAt — RangeError с именем поля', () => {
+  it('an event with unconvertible maxAttempts, id and deliverAt gives a RangeError with the field name', () => {
     const config = resolveOutboxConfig({ table: 'outbox' });
     const base = { aggregateType: 'a', aggregateId: 'x', eventType: 't', payload: {} };
     const messageOf = (patch: Record<string, unknown>): string => {
       try {
         prepareOutboxMessage(config, { ...base, ...patch } as never, new Date(0), undefined);
-        return 'принято';
+        return 'accepted';
       } catch (error) {
         return `${(error as Error).name}: ${(error as Error).message.split(' — ')[0]}`;
       }
@@ -77,7 +77,7 @@ describe('outboxValueText и тексты отказов из него', () => {
     ]);
   });
 
-  it('withPgTransaction: BEGIN отказал НЕ ошибкой — наружу тот же отказ, соединение отдано пулу как негодное', async () => {
+  it('withPgTransaction: BEGIN failed with a NON-error: the same failure goes outward, the connection is released to the pool as unusable', async () => {
     const thrown = opaque();
     const released: unknown[] = [];
     const pool = {
@@ -91,7 +91,7 @@ describe('outboxValueText и тексты отказов из него', () => {
       }),
     };
 
-    const failure = await withPgTransaction(pool, async () => 'не дошло').then(
+    const failure = await withPgTransaction(pool, async () => 'never reached').then(
       () => null,
       (error: unknown) => error,
     );
@@ -102,7 +102,7 @@ describe('outboxValueText и тексты отказов из него', () => {
     });
   });
 
-  it('OutboxStallWatch: время ожидания объектом без прототипа — предупреждение и застой, а не TypeError', async () => {
+  it('OutboxStallWatch: a wait time as an object without a prototype gives a warning and a stall, not a TypeError', async () => {
     const warn = jest.fn();
     const sent: string[] = [];
     const watch = new OutboxStallWatch({

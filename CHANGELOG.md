@@ -5,6 +5,23 @@ All notable changes to `@hoshinotatsuya/outbox` are documented here. The format 
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.9.0] - 2026-11-29
+
+### Changed
+
+- **Breaking for anyone matching message text:** all messages, log lines, error texts, comments and test names
+  are now English (previously Russian). Error classes, codes, fields and `OUTBOX_*` values are unchanged.
+- Failure reasons the library writes into `last_error` are English too: the webhook port reason
+  (`webhook answered <status>: …`), the delivery timeout reason, the missing-handler reason and the reason of
+  events retired to DEAD after reclaims (`delivery never reached a mark: …`). Rows written by earlier versions
+  keep their Russian text.
+- `outbox-dead` CLI messages are English; its commands and flags are unchanged.
+
+### Migration
+
+- Match on error classes and fields instead of message text. Alerts, log queries or `deadLetters({ errorContains })`
+  / `outbox-dead --error` filters that match the Russian texts must use the English ones.
+
 ## [0.8.1] - 2026-11-21
 
 ### Changed

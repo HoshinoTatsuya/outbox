@@ -1,9 +1,9 @@
 import type { OutboxTimestampMode } from '../types/outbox-timestamp-mode.type';
 
-/** Форма таблицы inbox (`defineInboxTable`, `inboxTableSql`). */
+/** The inbox table shape (`defineInboxTable`, `inboxTableSql`). */
 export interface InboxTableOptions {
   readonly name: string;
-  /** Схема Postgres таблицы; не задана — по `search_path`. Inbox — та же опция `schema`. */
+  /** Postgres schema of the table; not set means by `search_path`. Inbox uses the same `schema` option. */
   readonly schema?: string;
   readonly timestamps: OutboxTimestampMode;
 }

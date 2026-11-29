@@ -1,8 +1,8 @@
 'use strict';
 /**
- * Замер предела: захват на большом backlog'е и пропускная способность
- * релеев. Запуск: `pnpm build && scripts/with-postgres.sh node bench/capacity.cjs`.
- * Доставка — пустая (меряется сам outbox, а не получатель).
+ * Measuring the limit: claim on a large backlog and relay throughput.
+ * Run: `pnpm build && scripts/with-postgres.sh node bench/capacity.cjs`.
+ * Delivery is empty (the outbox itself is measured, not the receiver).
  */
 const { performance } = require('node:perf_hooks');
 const { drizzle } = require('drizzle-orm/node-postgres');
@@ -26,14 +26,14 @@ async function prepare(pool, rows) {
        FROM generate_series(1, $1) AS g`,
     [rows],
   );
-  // Хвост доставленных за ретеншн — как в проде: он лежит рядом с PENDING.
+  // A tail of messages delivered within retention, as in production: it lies next to PENDING.
   await pool.query(
     `INSERT INTO ${TABLE} (aggregate_type, aggregate_id, event_type, payload, status, next_attempt_at, published_at, created_at)
      SELECT 'agg', 'p' || g, 't1', '{}', 'published', now(), now(), now() - interval '1 day'
        FROM generate_series(1, $1) AS g`,
     [rows],
   );
-  // Для сравнения «как было до 0.4.0»: без индекса порядка захвата.
+  // For comparison "as before 0.4.0": without the claim order index.
   if (process.env.BENCH_NO_CLAIM_INDEX === '1') {
     await pool.query(`DROP INDEX ${TABLE}_claim_order_idx`);
   }
@@ -65,8 +65,8 @@ async function throughput(url, rows, replicas) {
         if (batch.length === 0) {
           return;
         }
-        // Сначала await, потом прибавление: `x += await y` читает x ДО ожидания и теряет
-        // прибавления параллельных циклов.
+        // First await, then add: `x += await y` reads x BEFORE the wait and loses
+        // the additions of parallel loops.
         const marked = await store.markPublished(batch, new Date());
         delivered += marked;
       }

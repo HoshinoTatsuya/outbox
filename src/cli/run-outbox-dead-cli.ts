@@ -11,16 +11,16 @@ import type { OutboxDeadFilter } from '../types/outbox-dead-filter.type';
 import type { OutboxDeadCliIo } from './outbox-dead-cli-io.type';
 
 /**
- * CLI разбора DEAD: `outbox-dead <list|requeue|delete> --table <имя> [фильтр]`.
+ * DEAD triage CLI: `outbox-dead <list|requeue|delete> --table <name> [filter]`.
  *
- * Фильтр: `--type` и `--id` (повторяемые), `--from`/`--before` (ISO-время по
- * `created_at`), `--error <подстрока причины>`, `--all` — все DEAD явно. Пустой
- * фильтр — отказ. `requeue` и `delete` без `--yes` ничего не меняют: печатают,
- * сколько и какие события затронет (не больше `--limit`). Адрес базы — из
- * `OUTBOX_DATABASE_URL` или `DATABASE_URL`, не аргументом: аргументы видны в
- * списке процессов.
+ * Filter: `--type` and `--id` (repeatable), `--from`/`--before` (ISO time on
+ * `created_at`), `--error <substring of the reason>`, `--all` for all DEAD explicitly. An empty
+ * filter is refused. `requeue` and `delete` without `--yes` change nothing: they print
+ * how many and which events they would touch (at most `--limit`). The database URL comes from
+ * `OUTBOX_DATABASE_URL` or `DATABASE_URL`, not from an argument: arguments are visible in the
+ * process list.
  *
- * Возвращает код выхода: 0 — сделано, 1 — отказ базы, 2 — неверный вызов.
+ * Returns the exit code: 0 done, 1 database failure, 2 invalid invocation.
  */
 export const runOutboxDeadCli = async (argv: readonly string[], io: OutboxDeadCliIo): Promise<number> => {
   let parsed: ReturnType<typeof parseArgs>;
@@ -43,31 +43,31 @@ export const runOutboxDeadCli = async (argv: readonly string[], io: OutboxDeadCl
       },
     });
   } catch (error) {
-    // Ошибка разбора — из node:util; `outboxErrorText` узнаёт ошибку по форме:
-    // из другого контекста (vm, загрузчик тестов) `instanceof Error` ложно.
+    // The parse error comes from node:util; `outboxErrorText` recognises an error by shape:
+    // from another context (vm, a test loader) `instanceof Error` is false.
     io.stderr(`outbox-dead: ${outboxErrorText(error)}`);
     return 2;
   }
   const { values, positionals } = parsed;
   const [command] = positionals;
   if (positionals.length !== 1 || !['list', 'requeue', 'delete'].includes(command ?? '')) {
-    io.stderr('outbox-dead: команда — одна из list, requeue, delete');
+    io.stderr('outbox-dead: the command must be one of list, requeue, delete');
     return 2;
   }
   if (typeof values.table !== 'string') {
-    io.stderr('outbox-dead: нужен --table');
+    io.stderr('outbox-dead: --table is required');
     return 2;
   }
   const table = values.table;
   const schema = typeof values.schema === 'string' ? values.schema : undefined;
   const url = io.env.OUTBOX_DATABASE_URL ?? io.env.DATABASE_URL;
   if (url === undefined || url.length === 0) {
-    io.stderr('outbox-dead: адрес базы — в OUTBOX_DATABASE_URL или DATABASE_URL');
+    io.stderr('outbox-dead: the database URL goes in OUTBOX_DATABASE_URL or DATABASE_URL');
     return 2;
   }
-  // Только ISO 8601 (дата, затем необязательные время и зона): `new Date('12')`
-  // разбирается в полдень 2001 года — фильтр по такому «времени» тихо задел бы
-  // не те события.
+  // ISO 8601 only (a date, then optional time and zone): `new Date('12')`
+  // parses to noon of 2001, and a filter by such a "time" would quietly hit
+  // the wrong events.
   const ISO = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?$/;
   const moment = (field: string, value: unknown): Date | undefined => {
     if (value === undefined) {
@@ -75,14 +75,14 @@ export const runOutboxDeadCli = async (argv: readonly string[], io: OutboxDeadCl
     }
     const date = typeof value === 'string' && ISO.test(value) ? new Date(value) : new Date(Number.NaN);
     if (Number.isNaN(date.getTime())) {
-      throw new OutboxConfigError(field, `не время ISO 8601: ${outboxValueText(value)}`);
+      throw new OutboxConfigError(field, `not an ISO 8601 time: ${outboxValueText(value)}`);
     }
     return date;
   };
   let filter: OutboxDeadFilter;
   let limit: number;
-  // Всё, что проверяется без базы, — до подключения: неверный вызов — код 2,
-  // а не открытое соединение и отказ изнутри запроса.
+  // Everything that can be checked without the database is checked before connecting: an invalid invocation is code 2,
+  // not an open connection and a failure from inside a query.
   try {
     identifier('table', table);
     if (schema !== undefined) {
@@ -91,7 +91,7 @@ export const runOutboxDeadCli = async (argv: readonly string[], io: OutboxDeadCl
     const createdFrom = moment('from', values.from);
     const createdBefore = moment('before', values.before);
     if (createdFrom !== undefined && createdBefore !== undefined && createdFrom >= createdBefore) {
-      throw new OutboxConfigError('before', '--before обязан быть позже --from: интервал пуст');
+      throw new OutboxConfigError('before', '--before must be later than --from: the interval is empty');
     }
     filter = {
       ...(values.type === undefined ? {} : { eventTypes: values.type as string[] }),
@@ -105,7 +105,7 @@ export const runOutboxDeadCli = async (argv: readonly string[], io: OutboxDeadCl
     if (!Number.isInteger(limit) || limit < 1 || limit > POSTGRES_LIMIT.int4Max) {
       throw new OutboxConfigError(
         'limit',
-        `целое от 1 до ${POSTGRES_LIMIT.int4Max}, получено ${outboxValueText(values.limit)}`,
+        `an integer from 1 to ${POSTGRES_LIMIT.int4Max}, got ${outboxValueText(values.limit)}`,
       );
     }
     outboxDeadCondition(filter);
@@ -139,7 +139,7 @@ export const runOutboxDeadCli = async (argv: readonly string[], io: OutboxDeadCl
         }
         if (command !== 'list') {
           io.stderr(
-            `outbox-dead: ${command} затронет ${found.length} (до --limit ${limit}); без --yes ничего не изменено`,
+            `outbox-dead: ${command} would touch ${found.length} (up to --limit ${limit}); nothing changed without --yes`,
           );
         }
         return 0;
@@ -155,12 +155,12 @@ export const runOutboxDeadCli = async (argv: readonly string[], io: OutboxDeadCl
       return error instanceof OutboxConfigError ? 2 : 1;
     }
   })();
-  // Отказ закрытия (сокет в ошибке) не подменяет код выхода: операция уже
-  // сделана или отказала по своей причине — закрытие только в stderr.
+  // A close failure (socket in error) does not replace the exit code: the operation is already
+  // done or failed for its own reason; the close goes to stderr only.
   await (connection as Awaited<ReturnType<OutboxDeadCliIo['connect']>> | undefined)
     ?.close()
     .catch((error: unknown) => {
-      io.stderr(`outbox-dead: подключение закрылось с ошибкой: ${outboxErrorText(error)}`);
+      io.stderr(`outbox-dead: the connection closed with an error: ${outboxErrorText(error)}`);
     });
   return code;
 };

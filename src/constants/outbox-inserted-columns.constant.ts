@@ -1,8 +1,8 @@
 /**
- * Колонки, которые пишет `enqueue`, в порядке VALUES. `id` — DEFAULT таблицы;
- * `created_at` пишется явно часами процесса: от него считаются срок жизни и
- * потолок окна слияния, а DEFAULT `now()` — часы и зона СЕРВЕРА (у naive
- * колонки другая зона сервера сдвинула бы ось на часы).
+ * The columns `enqueue` writes, in VALUES order. `id` is the table DEFAULT;
+ * `created_at` is written explicitly with the process clock: the lifetime and the
+ * coalescing window ceiling count from it, while DEFAULT `now()` is the clock and zone of the SERVER (for a naive
+ * column a different server zone would shift the axis by hours).
  */
 export const OUTBOX_INSERTED_COLUMNS = [
   'aggregate_type',

@@ -1,21 +1,21 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Исход доставки одного события — метка `result` счётчика доставок
+ * Outcome of delivering one event: the `result` label of the delivery counter
  * (`OutboxMetrics.delivered`).
  */
 export const OUTBOX_DELIVERY_RESULT = {
-  /** Доставлено (в том числе вердикт `satisfied`). */
+  /** Delivered (including the `satisfied` verdict). */
   published: 'published',
-  /** Попытка потрачена, повтор с backoff (или DEAD). */
+  /** Attempt spent, retry with backoff (or DEAD). */
   failed: 'failed',
-  /** Отсрочка без траты попытки. */
+  /** Deferral without spending an attempt. */
   deferred: 'deferred',
-  /** Окончательный отказ получателя (опция `rejected`). */
+  /** A final refusal by the receiver (the `rejected` option). */
   rejected: 'rejected',
 } as const;
 
-/** Закрытый набор метки `result`: адаптер метрик заводит ряды нулём на старте. */
+/** The closed set of the `result` label: the metrics adapter creates the series at zero on start. */
 export const OUTBOX_DELIVERY_RESULTS = [
   OUTBOX_DELIVERY_RESULT.published,
   OUTBOX_DELIVERY_RESULT.failed,

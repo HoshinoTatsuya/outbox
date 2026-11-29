@@ -1,13 +1,13 @@
 import { outboxIllFormed } from './outbox-ill-formed';
 
 /**
- * Строковое поле для колонки `varchar(maxLength)`: строка, не длиннее колонки
- * в ЗНАКАХ (как считает varchar: `'😀'` — один знак, хотя в JS `length` 2), без
- * NUL (его Postgres в text не принимает) и без непарного суррогата (драйвер
- * молча заменил бы его на U+FFFD, и хранимый ключ разошёлся бы с ключом в JS). Отказ — до запроса и с именем поля:
- * изнутри INSERT отказ откатывал бы транзакцию вызывающего с причиной
- * «value too long for type character varying», не называющей поле. `minLength`
- * — 1 для ключей, где пустая строка не ключ.
+ * A string field for a `varchar(maxLength)` column: a string no longer than the column
+ * in CHARACTERS (as varchar counts: `'😀'` is one character, although its JS `length` is 2), without
+ * NUL (Postgres does not accept it in text) and without a lone surrogate (the driver
+ * would silently replace it with U+FFFD, and the stored key would diverge from the key in JS). Refused before the query and with the field name:
+ * from inside the INSERT the failure would roll back the caller's transaction with the reason
+ * "value too long for type character varying", which does not name the field. `minLength`
+ * is 1 for keys where an empty string is not a key.
  */
 export const outboxTextField = (
   method: string,
@@ -17,7 +17,7 @@ export const outboxTextField = (
   minLength = 0,
 ): string => {
   if (typeof value !== 'string') {
-    throw new RangeError(`${method}: ${field} — строка, получено ${typeof value}`);
+    throw new RangeError(`${method}: ${field} — expected a string, got ${typeof value}`);
   }
   let length = 0;
   for (const _char of value) {
@@ -28,9 +28,9 @@ export const outboxTextField = (
   }
   if (length > maxLength || length < minLength || outboxIllFormed(value)) {
     throw new RangeError(
-      `${method}: ${field} — ${minLength > 0 ? 'непустая ' : ''}строка до ${maxLength} знаков без NUL ` +
-        'и непарных суррогатов, ' +
-        `получено «${value.slice(0, 80)}${value.length > 80 ? '…' : ''}»`,
+      `${method}: ${field} — expected a ${minLength > 0 ? 'non-empty ' : ''}string of up to ${maxLength} characters without NUL ` +
+        'and lone surrogates, ' +
+        `got "${value.slice(0, 80)}${value.length > 80 ? '…' : ''}"`,
     );
   }
   return value;

@@ -1,9 +1,9 @@
 import type { OUTBOX_INDEX_PROBLEM } from '../constants/outbox-index-problem.constant';
 
-/** Негодный индекс таблицы outbox: какой, чем и что в базе на самом деле. */
+/** An unusable outbox table index: which, why, and what the database really has. */
 export interface OutboxIndexProblem {
   readonly name: string;
   readonly problem: (typeof OUTBOX_INDEX_PROBLEM)[keyof typeof OUTBOX_INDEX_PROBLEM];
-  /** Что ожидалось и что нашлось — для журнала. */
+  /** What was expected and what was found, for the log. */
   readonly detail: string;
 }

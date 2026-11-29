@@ -3,11 +3,11 @@ import { outboxValueText } from '../errors/outbox-value-text';
 import type { OutboxQueryResult } from '../types/outbox-executor.type';
 
 /**
- * Число строк, затронутых INSERT/UPDATE/DELETE, — из `rowCount` ответа формы
- * pg `QueryResult`. Не число (исполнитель другой формы: `count` вместо
- * `rowCount`, обёртка, потерявшая поле) — отказ, а не 0: «не знаю, сколько»,
- * прочитанное как «ни одной», у `OutboxInbox.once` молча пропускало обработку
- * сообщения, а у прунинга — обрывало его после первой пачки.
+ * The number of rows affected by INSERT/UPDATE/DELETE, from `rowCount` of an answer of the
+ * pg `QueryResult` shape. Not a number (an executor of another shape: `count` instead of
+ * `rowCount`, a wrapper that lost the field) is refused, not 0: "do not know how many"
+ * read as "none" made `OutboxInbox.once` silently skip processing the
+ * message, and cut pruning off after the first batch.
  */
 export const outboxAffectedRows = (operation: string, result: OutboxQueryResult): number => {
   const count: unknown = result.rowCount;
@@ -15,8 +15,8 @@ export const outboxAffectedRows = (operation: string, result: OutboxQueryResult)
     throw new OutboxDatabaseError(
       operation,
       undefined,
-      `исполнитель не сообщил число затронутых строк (rowCount: ${outboxValueText(count)}) — ` +
-        'нужен ответ формы pg QueryResult (drizzle над node-postgres, pgExecutor)',
+      `the executor did not report the number of affected rows (rowCount: ${outboxValueText(count)}); ` +
+        'an answer of the pg QueryResult shape is required (drizzle over node-postgres, pgExecutor)',
       undefined,
     );
   }
