@@ -7,6 +7,11 @@
 # ("Property 'config' is protected…": drizzle types from .d.ts and .d.cts of one
 # installation), while tsc on the same tree was green.
 #
+# The `*-drizzle1` cases install drizzle-orm 1.0 (an RC, ES modules only) instead of 0.45: the consumer's own
+# drizzle 1.0 types and its `drizzle({ client })` handle (the only form 1.0 reads) must be accepted by the
+# package, a CommonJS project loads drizzle through Node 24 `require(esm)`, and the consumer's ts-jest needs
+# drizzle's files transpiled to CommonJS (jest's CommonJS runtime cannot load ES modules).
+#
 # Run: scripts/consumer-matrix.sh. Directories come from mkdtemp and are removed at the end.
 # Tool versions are those of the consumer where the defect showed up.
 set -euo pipefail
@@ -23,7 +28,8 @@ trap cleanup EXIT
 TARBALL="$(ls "${WORK}"/hoshinotatsuya-outbox-*.tgz)"
 
 CONSUMER_TS="import { getTableName } from 'drizzle-orm';
-import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { Pool } from 'pg';
 import { defineOutboxTable, OUTBOX_TIMESTAMP, OutboxStore, OutboxInbox, OutboxWakeup } from '@hoshinotatsuya/outbox';
 import { outboxBullmqPort } from '@hoshinotatsuya/outbox/bullmq';
 import { outboxWebhookPort } from '@hoshinotatsuya/outbox/webhook';
@@ -47,6 +53,8 @@ export const traced = defineOutboxTable({ name: 'app_traced', timestamps: OUTBOX
 export const selectHeaders = (db: NodePgDatabase) => db.select({ headers: traced.headers }).from(traced);
 export const insertRaw = (db: NodePgDatabase) =>
   db.insert(outbox).values({ aggregateType: 'a', aggregateId: '1', eventType: 't', payload: {}, nextAttemptAt: new Date() });
+// The consumer's own database handle (drizzle 1.0 reads only the config form: drizzle({ client })).
+export const storeOf = (pool: Pool) => new OutboxStore(drizzle({ client: pool }), { table: tableName });
 export const enqueueInTransaction = (db: NodePgDatabase) =>
   db.transaction((tx) =>
     new OutboxStore(db, { table: tableName }).enqueue(tx, [{ aggregateType: 'a', aggregateId: '1', eventType: 't', payload: {} }]),
@@ -113,7 +121,27 @@ JSON
   else
     printf '%s' "${SPEC_TS}" >"${dir}/src/consumer.spec.ts"
   fi
-  cat >"${dir}/jest.config.js" <<'JS'
+  if [[ "${drizzle}" == 1.* ]]; then
+    cat >"${dir}/jest.config.js" <<'JS'
+// drizzle-orm 1.x ships only ES modules: its files (by their real path in the pnpm store) are
+// transpiled to CommonJS without a type check; the rest of node_modules is not transformed.
+const DRIZZLE_1_FILES = '/drizzle-orm@1\\.[^/]*/node_modules/drizzle-orm/';
+module.exports = {
+  testEnvironment: 'node',
+  roots: ['<rootDir>/src'],
+  transform: {
+    '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.json' }],
+    [`${DRIZZLE_1_FILES}.+\\.js$`]: [
+      'ts-jest',
+      { tsconfig: { allowJs: true, isolatedModules: true, module: 'commonjs', target: 'es2023', esModuleInterop: true } },
+    ],
+  },
+  transformIgnorePatterns: [`^(?!.*${DRIZZLE_1_FILES}).*/node_modules/`],
+  maxWorkers: 2,
+};
+JS
+  else
+    cat >"${dir}/jest.config.js" <<'JS'
 module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
@@ -121,9 +149,16 @@ module.exports = {
   maxWorkers: 2,
 };
 JS
+  fi
   (cd "${dir}" && pnpm install --prefer-offline --silent >"${dir}/install.log" 2>&1) || {
     echo "${label}: install failed"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
   }
+  # The case checks the drizzle line it names: a case that silently got another version proves nothing.
+  local installed
+  installed="$(cd "${dir}" && node -p 'require("./node_modules/drizzle-orm/package.json").version')"
+  if [[ "${installed}" != "${drizzle}" ]]; then
+    echo "${label}: drizzle-orm ${installed} is installed, ${drizzle} expected"; failures=$((failures + 1)); return
+  fi
   if (cd "${dir}" && node_modules/.bin/tsc -p tsconfig.json >"${dir}/tsc.log" 2>&1); then
     echo "${label}: tsc green"
   else
@@ -157,6 +192,10 @@ run_case nodenext-esm nodenext nodenext module tsc-only
 run_case latest-commonjs-ts7 commonjs "" commonjs tsc-only 0.45.4 8.23.1 7.0.2
 run_case latest-nodenext-esm-ts7 nodenext nodenext module tsc-only 0.45.4 8.23.1 7.0.2
 run_case latest-node16-ts6 node16 node16 commonjs jest 0.45.4 8.23.1 6.0.3
+# drizzle-orm 1.0 (RC).
+run_case commonjs-drizzle1 commonjs "" commonjs jest 1.0.0-rc.6
+run_case nodenext-drizzle1 nodenext nodenext commonjs jest 1.0.0-rc.6
+run_case nodenext-esm-drizzle1 nodenext nodenext module tsc-only 1.0.0-rc.6
 
 if [[ "${failures}" -gt 0 ]]; then
   echo "consumer matrix: ${failures} red"
