@@ -52,7 +52,10 @@ a **patch** bump never does. Every breaking release has a "Migration" subsection
   runs on 15): 17-19 use `invalidation_reason IS NULL` alone; 15 and 16 use `wal_status <> 'lost'` and, on 16,
   `conflicting IS NOT TRUE` (on 16 a logical slot invalidated by `rows_removed` or `wal_level_insufficient` keeps
   its `restart_lsn` and reads 'unreserved' while a process holds it; `conflicting` is true for any invalidated
-  logical slot there). The per-version source lines are cited in src/store/read-outbox-horizon.ts.
+  logical slot there). The per-version source lines are cited in src/store/read-outbox-horizon.ts. Limits on
+  15 and 16: a slot whose WAL is gone but which the checkpointer has not invalidated yet reads 'lost' and is
+  excluded for that short window, and on 16 a physical slot invalidated by removed WAL that a standby streams
+  from again reads like a valid slot while connected and is counted.
 - `OutboxStore.horizon()` counts a slot's `catalog_xmin` when the outbox table has `user_catalog_table = true`
   and logical decoding information is written. Such a table uses the CATALOG horizon (`GlobalVisHorizonKindForRel`,
   src/backend/storage/ipc/procarray.c, through `RelationIsAccessibleInLogicalDecoding`), so a logical slot holds

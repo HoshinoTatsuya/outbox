@@ -55,15 +55,22 @@ import { runOutboxQuery } from './run-outbox-query';
  * - 15: the only cause is removed WAL, and slot.c counts a slot invalidated when `invalidated_at` is
  *   set and `restart_lsn` is not; the view then takes `WALAVAIL_REMOVED` (slotfuncs.c:321-323) and,
  *   `restart_lsn` being invalid, skips the "unreserved" override and prints `wal_status = 'lost'`
- *   (slotfuncs.c:357-372). Exact.
+ *   (slotfuncs.c:357-372). Every invalidated slot is excluded; so is a slot whose WAL is gone but which
+ *   the checkpointer has not invalidated yet ('lost' with a valid `restart_lsn`, nobody holding it),
+ *   which slot.c still applies for that short window.
  * - 16: every invalidation takes `WALAVAIL_REMOVED` (slotfuncs.c:321-322), but the override prints
  *   'unreserved' when `restart_lsn` is still valid and the slot is held (`active_pid <> 0`,
  *   slotfuncs.c:356-371). Removed WAL clears `restart_lsn` (slot.c `InvalidatePossiblyObsoleteSlot`),
- *   so that cause is always 'lost'; `rows_removed` and `wal_level_insufficient` keep it, so a logical
+ *   so that cause reads 'lost'; `rows_removed` and `wal_level_insufficient` keep it, so a logical
  *   slot invalidated by them reads 'unreserved' while held (the invalidating process itself marks it
  *   held; a consumer acquiring it before `CreateDecodingContext` refuses). Those two causes touch
  *   logical slots only, and on 16 `conflicting` is true for ANY invalidated logical slot
- *   (slotfuncs.c:405-413). `wal_status <> 'lost' AND conflicting IS NOT TRUE` is exact.
+ *   (slotfuncs.c:405-413), so `wal_status <> 'lost' AND conflicting IS NOT TRUE` excludes every
+ *   invalidated logical slot. Limit: a standby may stream from a physical slot invalidated by removed
+ *   WAL again on 16 (`StartReplication` does not refuse it and `PhysicalConfirmReceivedLocation` sets
+ *   `restart_lsn` again, walsender.c:2110-2113); while it is connected the row reads 'unreserved' with
+ *   `conflicting` NULL, nothing in the view tells it from a valid slot, and it is counted. The same
+ *   not-yet-invalidated window as on 15 is excluded too.
  * - 17, 18, 19: `invalidation_reason` is non-NULL exactly when the slot is invalidated (slotfuncs.c
  *   17:435-438, 18:437-440, 19:466-469); `conflicting` covers only `rows_removed` and
  *   `wal_level_insufficient`, and 18 added `idle_timeout`, which keeps `restart_lsn` and reads
