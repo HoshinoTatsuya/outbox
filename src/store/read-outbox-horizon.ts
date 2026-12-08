@@ -9,11 +9,25 @@ import { runOutboxQuery } from './run-outbox-query';
  * The cleanup horizon and the cost of the claim index head: two read queries.
  *
  * The holder is the oldest by `age(xmin)` of three sources: sessions of this database
- * (`pg_stat_activity.backend_xmin`, our own session does not count), replication slots
- * (`xmin`: a physical slot with `hot_standby_feedback`) and prepared
+ * (`pg_stat_activity.backend_xmin`, our own session does not count) and physical walsenders,
+ * replication slots (`xmin`: a physical slot with `hot_standby_feedback`) and prepared
  * transactions. `backend_xmin` of other roles is visible without privileges, but the
  * transaction start time only with `pg_read_all_stats` (otherwise `xminAgeMs` is
  * `null`).
+ *
+ * A process WITHOUT a database (`datname IS NULL`) holds the data horizon of this database only
+ * as a physical walsender: PostgreSQL's `ComputeXidHorizons` (src/backend/storage/ipc/procarray.c)
+ * counts a process for the data horizon when its `databaseId` is this database or it carries
+ * `PROC_AFFECTS_ALL_HORIZONS`, which only a walsender connected without a database sets
+ * (`InitWalSender`, src/backend/replication/walsender.c), for `hot_standby_feedback`. Every other
+ * process without a database does not hold it: above all a client backend that is still starting
+ * (state `starting`, no database chosen yet, at moments a `backend_xmin`), which would make any
+ * connection to any database of the server a holder of this one. The type of another role's process
+ * is hidden without `pg_read_all_stats` (`backend_type IS NULL`); such a process without a database
+ * counts only if its pid is in `pg_stat_replication`, i.e. it is a walsender.
+ *
+ * System views are named with `pg_catalog.`: a temporary relation of the same name would otherwise
+ * shadow them (`pg_temp` is searched before `pg_catalog` for relations).
  */
 export const readOutboxHorizon = async (db: OutboxExecutor, table: SQL): Promise<OutboxHorizon> => {
   const holders = await runOutboxQuery(
@@ -23,18 +37,23 @@ export const readOutboxHorizon = async (db: OutboxExecutor, table: SQL): Promise
           FROM (
             SELECT 'backend' AS source, pid, state, application_name::text AS name, age(backend_xmin) AS xids,
                    (extract(epoch FROM clock_timestamp() - xact_start) * 1000)::float8 AS age_ms
-              FROM pg_stat_activity
+              FROM pg_catalog.pg_stat_activity
              WHERE backend_xmin IS NOT NULL AND pid <> pg_backend_pid()
-               -- The horizon of a user table is held by sessions of THIS database
-               -- (and processes without a database); sessions of neighbouring databases are not.
-               AND (datname = current_database() OR datname IS NULL)
+               -- The horizon of a user table is held by sessions of THIS database and by physical
+               -- walsenders (no database, hot_standby_feedback); sessions of neighbouring databases
+               -- and other processes without a database (a client backend still starting) are not.
+               AND (datname = current_database()
+                    OR (datname IS NULL
+                        AND (backend_type = 'walsender'
+                             OR (backend_type IS NULL
+                                 AND pid IN (SELECT pid FROM pg_catalog.pg_stat_replication WHERE pid IS NOT NULL)))))
             UNION ALL
             SELECT 'replication-slot', active_pid, NULL, slot_name::text, age(xmin), NULL::float8
-              FROM pg_replication_slots WHERE xmin IS NOT NULL
+              FROM pg_catalog.pg_replication_slots WHERE xmin IS NOT NULL
             UNION ALL
             SELECT 'prepared-transaction', NULL, NULL, gid, age(transaction),
                    (extract(epoch FROM clock_timestamp() - prepared) * 1000)::float8
-              FROM pg_prepared_xacts
+              FROM pg_catalog.pg_prepared_xacts
           ) AS h
          ORDER BY h.xids DESC NULLS LAST
          LIMIT 1`,

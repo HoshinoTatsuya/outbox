@@ -5,6 +5,31 @@ All notable changes to `@hoshinotatsuya/outbox` are documented here. The format 
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.9.2] - 2026-12-08
+
+### Fixed
+
+- `OutboxStore.horizon()` no longer reports a client backend that is still starting as the horizon holder. Such a
+  backend is in `pg_stat_activity` with state `starting`, no database yet (`datname IS NULL`) and, at moments, a
+  `backend_xmin`; the query counted every process without a database, so ANY connection being opened to ANY
+  database of the server became a holder of this one. What a user saw before the fix, when no real holder existed:
+  `xminAgeXids` ≈ 0 instead of `null`, `xminAgeMs` `null`, and `holder` = `{ source: 'backend', pid: <a process
+  connecting somewhere else>, state: 'starting', name: '' }` instead of `null`, in `OutboxMetrics.horizon` on every
+  backlog collection that happened to catch a connection start. A real holder (age above zero) still won, and
+  `OutboxStallWatch` `horizon-held` notices were not affected unless `maxXminAgeXids` was a few transactions.
+  Measured on PostgreSQL 19.0 under 16 connect/disconnect loops against two other databases: 1127 of 5807
+  snapshots of the old condition found such a holder (all `client backend`/`starting`, age 0), the new condition
+  none; the same load on 17.11 and 15.20 never showed a starting backend with a `backend_xmin`.
+  A process without a database now counts only as a physical walsender, the one process whose `backend_xmin`
+  PostgreSQL applies to the data horizon of every database (`PROC_AFFECTS_ALL_HORIZONS`, set by a walsender
+  connected without a database for `hot_standby_feedback`; `ComputeXidHorizons` in
+  src/backend/storage/ipc/procarray.c counts any other process only for its own database). When another role's
+  process type is hidden (no `pg_read_all_stats`), a process without a database counts only if its pid is in
+  `pg_stat_replication`. Sessions of this database and of neighbouring databases are counted as before.
+- The horizon query names the system views with `pg_catalog.` (`pg_stat_activity`, `pg_stat_replication`,
+  `pg_replication_slots`, `pg_prepared_xacts`): a temporary relation of the same name in the session would
+  otherwise have shadowed them.
+
 ## [0.9.1] - 2026-12-08
 
 ### Changed

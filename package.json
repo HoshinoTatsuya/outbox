@@ -1,6 +1,6 @@
 {
   "name": "@hoshinotatsuya/outbox",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Transactional outbox for Postgres with drizzle-orm or plain pg: events written in the caller's transaction, delivered at least once by a SKIP LOCKED relay with retries, DEAD letters, ordering, coalescing, LISTEN wake-up and an idempotent inbox.",
   "keywords": [
     "outbox",
