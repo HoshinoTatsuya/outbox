@@ -49,13 +49,17 @@ a **patch** bump never does. Every breaking release has a "Migration" subsection
   logical slot invalidated by removed WAL still shows its `catalog_xmin`, and `VACUUM (VERBOSE)` of a user
   catalog table reports a removable cutoff at the current xid. The column that marks invalidation differs by
   version, so the query reads the row through `to_jsonb` (a column a version lacks cannot be named in SQL that
-  runs on 15): 17-19 use `invalidation_reason IS NULL` alone; 15 and 16 use `wal_status <> 'lost'` and, on 16,
-  `conflicting IS NOT TRUE` (on 16 a logical slot invalidated by `rows_removed` or `wal_level_insufficient` keeps
-  its `restart_lsn` and reads 'unreserved' while a process holds it; `conflicting` is true for any invalidated
-  logical slot there). The per-version source lines are cited in src/store/read-outbox-horizon.ts. Limits on
-  15 and 16: a slot whose WAL is gone but which the checkpointer has not invalidated yet reads 'lost' and is
-  excluded for that short window, and on 16 a physical slot invalidated by removed WAL that a standby streams
-  from again reads like a valid slot while connected and is counted.
+  runs on 15): 17-19 use `invalidation_reason IS NULL` alone; on 16 a logical slot (`database` set) uses
+  `conflicting IS NOT TRUE` alone (`conflicting` is true for any invalidated logical slot, while one invalidated by
+  `rows_removed` or `wal_level_insufficient` keeps its `restart_lsn` and reads 'unreserved' while a process holds
+  it) and a physical slot `wal_status <> 'lost'` (removed WAL, its only cause, clears `restart_lsn`); 15 uses
+  `wal_status <> 'lost' OR restart_lsn IS NOT NULL`, which is exactly slot.c's own test (`invalidated_at` set and
+  `restart_lsn` not). A slot whose WAL is gone but which the checkpointer has not invalidated yet reads 'lost' and
+  is still counted on 15, on 16 for a logical slot, and on 17-19, as slot.c still applies it. The per-version
+  source lines are cited in src/store/read-outbox-horizon.ts. Limits, on 16 and for physical slots only: a
+  physical slot invalidated by removed WAL that a standby streams from again reads like a valid slot while
+  connected and is counted, and once disconnected it reads 'lost' with a `restart_lsn` exactly like a physical
+  slot not invalidated yet, so the latter is excluded for that short window.
 - `OutboxStore.horizon()` counts a slot's `catalog_xmin` when the outbox table has `user_catalog_table = true`
   and logical decoding information is written. Such a table uses the CATALOG horizon (`GlobalVisHorizonKindForRel`,
   src/backend/storage/ipc/procarray.c, through `RelationIsAccessibleInLogicalDecoding`), so a logical slot holds

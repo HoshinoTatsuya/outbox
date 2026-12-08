@@ -294,6 +294,8 @@ const HELD_PID = 900_101;
 const LOGICAL_INFO = `COALESCE(current_setting('effective_wal_level', true), current_setting('wal_level'))`;
 /** The oldest normal xid: far older than any snapshot taken here, so the two ages cannot meet. */
 const OLDEST = '3';
+/** A restart_lsn the fixture slots keep (any valid LSN: the query only tests it for NULL). */
+const RESTART_LSN = '0/3000000';
 
 type SlotShape = 'slots15' | 'slots16' | 'slots17';
 
@@ -302,7 +304,8 @@ type SlotShape = 'slots15' | 'slots16' | 'slots17';
  * needs removed WAL, a standby or an idle timeout), so `pg_replication_slots` is substituted by temporary
  * views of the three shapes the view has had: 15 (no `conflicting`, no `invalidation_reason`), 16 (with
  * `conflicting`) and 17-19 (with both). Each fixture row is what `pg_get_replication_slots` prints for the
- * state named in the test (src/backend/replication/slotfuncs.c of that branch). `pg_stat_activity` is
+ * state named in the test (src/backend/replication/slotfuncs.c of that branch): a logical slot has a
+ * `database`, a physical one does not; a slot invalidated by removed WAL has no `restart_lsn`. `pg_stat_activity` is
  * replaced by an empty view, so that an autovacuum pass of this database cannot become the answer.
  *
  * An invalidated fixture slot always carries an OLDER xid than the valid one: if it were counted, it
@@ -313,6 +316,7 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
   let client: Client;
   let older: string;
   let old: string;
+  let here: string;
   let slotsSubstituted = 0;
   let logicalSubstituted = 0;
 
@@ -337,6 +341,8 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
     );
   const addSlot = (row: {
     name: string;
+    database?: string | null;
+    restartLsn?: string | null;
     activePid?: number | null;
     xmin?: string | null;
     catalogXmin?: string | null;
@@ -346,10 +352,13 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
   }) =>
     client.query(
       `INSERT INTO pg_temp.slot_rows
-         (slot_name, active_pid, slot_xmin, catalog_xmin, wal_status, conflicting, invalidation_reason)
-       VALUES ($1, $2, $3::xid, $4::xid, $5, $6, $7)`,
+         (slot_name, database, restart_lsn, active_pid, slot_xmin, catalog_xmin, wal_status, conflicting,
+          invalidation_reason)
+       VALUES ($1, $2, $3::pg_lsn, $4, $5::xid, $6::xid, $7, $8, $9)`,
       [
         row.name,
+        row.database ?? null,
+        row.restartLsn ?? null,
         row.activePid ?? null,
         row.xmin ?? null,
         row.catalogXmin ?? null,
@@ -377,19 +386,24 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
     client = new Client({ connectionString: database.url });
     await client.connect();
     await client.query(`CREATE TEMP TABLE slot_rows (
-      slot_name text, active_pid int, slot_xmin xid, catalog_xmin xid, wal_status text,
-      conflicting boolean, invalidation_reason text)`);
+      slot_name text, database name, restart_lsn pg_lsn, active_pid int, slot_xmin xid, catalog_xmin xid,
+      wal_status text, conflicting boolean, invalidation_reason text)`);
     await client.query(`CREATE TEMP VIEW slots15 AS
-      SELECT slot_name, active_pid, slot_xmin AS xmin, catalog_xmin, wal_status FROM pg_temp.slot_rows`);
+      SELECT slot_name, database, restart_lsn, active_pid, slot_xmin AS xmin, catalog_xmin, wal_status
+        FROM pg_temp.slot_rows`);
     await client.query(`CREATE TEMP VIEW slots16 AS
-      SELECT slot_name, active_pid, slot_xmin AS xmin, catalog_xmin, wal_status, conflicting FROM pg_temp.slot_rows`);
+      SELECT slot_name, database, restart_lsn, active_pid, slot_xmin AS xmin, catalog_xmin, wal_status, conflicting
+        FROM pg_temp.slot_rows`);
     await client.query(`CREATE TEMP VIEW slots17 AS
-      SELECT slot_name, active_pid, slot_xmin AS xmin, catalog_xmin, wal_status, conflicting, invalidation_reason
+      SELECT slot_name, database, restart_lsn, active_pid, slot_xmin AS xmin, catalog_xmin, wal_status, conflicting,
+             invalidation_reason
         FROM pg_temp.slot_rows`);
     await client.query(`CREATE TEMP VIEW no_activity AS
       SELECT * FROM pg_catalog.pg_stat_activity WHERE false`);
     older = await takeXid(client);
     old = await takeXid(client);
+    const { rows } = await client.query<{ here: string }>('SELECT current_database() AS here');
+    here = rows[0]?.here as string;
   });
 
   afterAll(async () => {
@@ -410,7 +424,7 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
         WHERE c.relname IN ('slots15', 'slots16', 'slots17') AND c.relpersistence = 't'
         GROUP BY c.relname ORDER BY c.relname`,
     );
-    const base = ['slot_name', 'active_pid', 'xmin', 'catalog_xmin', 'wal_status'];
+    const base = ['slot_name', 'database', 'restart_lsn', 'active_pid', 'xmin', 'catalog_xmin', 'wal_status'];
     expect(shapes).toEqual([
       { view: 'slots15', columns: base },
       { view: 'slots16', columns: [...base, 'conflicting'] },
@@ -442,7 +456,7 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
 
       await expect(store(shape).horizon()).resolves.toMatchObject({ holder: null, xminAgeXids: null });
 
-      await addSlot({ name: 'valid', xmin: old, walStatus: 'reserved' });
+      await addSlot({ name: 'valid', xmin: old, restartLsn: RESTART_LSN, walStatus: 'reserved' });
       const horizon = await store(shape).horizon();
 
       expect(horizon.holder).toEqual(slotHolder('valid'));
@@ -456,6 +470,8 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
     // process holds it; conflicting is true for any invalidated logical slot.
     await addSlot({
       name: 'rows-removed-held',
+      database: here,
+      restartLsn: RESTART_LSN,
       activePid: HELD_PID,
       catalogXmin: older,
       walStatus: 'unreserved',
@@ -467,11 +483,86 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
       xminAgeXids: null,
     });
 
-    await addSlot({ name: 'logical-valid', catalogXmin: old, walStatus: 'reserved', conflicting: false });
+    await addSlot({
+      name: 'logical-valid',
+      database: here,
+      restartLsn: RESTART_LSN,
+      catalogXmin: old,
+      walStatus: 'reserved',
+      conflicting: false,
+    });
     const horizon = await store('slots16', { table: CATALOG_TABLE, logical: true }).horizon();
 
     expect(horizon.holder).toEqual(slotHolder('logical-valid'));
     expect(logicalSubstituted).toBe(2);
+  });
+
+  it('slots15: a slot whose WAL is gone but which is not invalidated yet (lost, restart_lsn set) is a holder; an invalidated one (lost, no restart_lsn) is not', async () => {
+    // 15 slot.c ReplicationSlotsComputeRequiredXmin skips a slot only when invalidated_at is set and restart_lsn
+    // is not (slot.c:924-930); slotfuncs.c prints 'lost' for that pair and also for a slot whose WAL is gone
+    // while restart_lsn is still valid and nobody holds it (slotfuncs.c:317-323, 357-372).
+    await addSlot({ name: 'invalidated', xmin: OLDEST, walStatus: 'lost' });
+
+    await expect(store('slots15').horizon()).resolves.toMatchObject({ holder: null, xminAgeXids: null });
+
+    await addSlot({
+      name: 'lost-not-yet-invalidated',
+      restartLsn: RESTART_LSN,
+      xmin: old,
+      walStatus: 'lost',
+    });
+    const horizon = await store('slots15').horizon();
+
+    expect(horizon.holder).toEqual(slotHolder('lost-not-yet-invalidated'));
+    expect(horizon.xminAgeXids).toBeGreaterThan(0);
+    expect(horizon.xminAgeXids).toBeLessThan(await age(OLDEST));
+    expect(slotsSubstituted).toBe(2);
+  });
+
+  it('slots16: a logical slot is decided by conflicting alone: lost with conflicting false (not invalidated yet) is a holder, lost with conflicting true is not', async () => {
+    // 16 slotfuncs.c:405-413: conflicting is true for any invalidated logical slot and false otherwise, while
+    // wal_status reads 'lost' for a slot whose WAL is gone before the checkpointer invalidates it.
+    await addSlot({
+      name: 'logical-invalidated',
+      database: here,
+      catalogXmin: OLDEST,
+      walStatus: 'lost',
+      conflicting: true,
+    });
+
+    await expect(store('slots16', { table: CATALOG_TABLE, logical: true }).horizon()).resolves.toMatchObject({
+      holder: null,
+      xminAgeXids: null,
+    });
+
+    await addSlot({
+      name: 'logical-lost-not-yet-invalidated',
+      database: here,
+      restartLsn: RESTART_LSN,
+      catalogXmin: old,
+      walStatus: 'lost',
+      conflicting: false,
+    });
+    const horizon = await store('slots16', { table: CATALOG_TABLE, logical: true }).horizon();
+
+    expect(horizon.holder).toEqual(slotHolder('logical-lost-not-yet-invalidated'));
+    expect(horizon.xminAgeXids).toBeGreaterThan(0);
+    expect(horizon.xminAgeXids).toBeLessThan(await age(OLDEST));
+    expect(logicalSubstituted).toBe(2);
+  });
+
+  it('slots16: a physical slot that reads lost is not a holder even with a restart_lsn (the documented limit: it may be an invalidated slot a standby streamed from again)', async () => {
+    // A physical slot invalidated by removed WAL gets restart_lsn back from PhysicalConfirmReceivedLocation
+    // (walsender.c:2110-2113) and, once the standby disconnects, reads 'lost' with a restart_lsn, like a slot
+    // whose WAL is gone but which is not invalidated yet; the two cannot be told apart, so it is excluded.
+    await addSlot({ name: 'physical-lost', restartLsn: RESTART_LSN, xmin: older, walStatus: 'lost' });
+
+    await expect(store('slots16').horizon()).resolves.toMatchObject({ holder: null, xminAgeXids: null });
+
+    await addSlot({ name: 'physical-valid', restartLsn: RESTART_LSN, xmin: old, walStatus: 'reserved' });
+
+    expect((await store('slots16').horizon()).holder).toEqual(slotHolder('physical-valid'));
+    expect(slotsSubstituted).toBe(2);
   });
 
   it('slots17: invalidation_reason alone decides: a held idle_timeout slot (unreserved) is not a holder, a lost slot not yet invalidated is', async () => {
@@ -480,6 +571,7 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
     // checkpointer has not invalidated yet reads 'lost' with no reason, and slot.c still applies its xmin.
     await addSlot({
       name: 'idle-timeout-held',
+      restartLsn: RESTART_LSN,
       activePid: HELD_PID,
       xmin: OLDEST,
       walStatus: 'unreserved',
@@ -489,7 +581,13 @@ describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalo
 
     await expect(store('slots17').horizon()).resolves.toMatchObject({ holder: null, xminAgeXids: null });
 
-    await addSlot({ name: 'lost-not-yet-invalidated', xmin: old, walStatus: 'lost', conflicting: null });
+    await addSlot({
+      name: 'lost-not-yet-invalidated',
+      restartLsn: RESTART_LSN,
+      xmin: old,
+      walStatus: 'lost',
+      conflicting: null,
+    });
     const horizon = await store('slots17').horizon();
 
     expect(horizon.holder).toEqual(slotHolder('lost-not-yet-invalidated'));

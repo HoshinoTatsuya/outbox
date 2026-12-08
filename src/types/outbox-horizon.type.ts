@@ -20,7 +20,8 @@ export interface OutboxHorizon {
    * processes without a database (a client backend still starting) and prepared transactions of
    * other databases do not hold the horizon of this database. A slot counts by its `xmin`, and by its
    * `catalog_xmin` too when the outbox table has `user_catalog_table = true` under logical decoding; an
-   * invalidated slot (`wal_status = 'lost'`, `conflicting`, `invalidation_reason`) holds nothing.
+   * invalidated slot holds nothing (read per version: `invalidation_reason` on 17+, `conflicting` of a logical
+   * slot and `wal_status = 'lost'` of a physical one on 16, `wal_status = 'lost'` with no `restart_lsn` on 15).
    */
   readonly holder: {
     readonly source: 'backend' | 'replication-slot' | 'prepared-transaction';
