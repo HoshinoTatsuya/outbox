@@ -5,6 +5,13 @@ All notable changes to `@hoshinotatsuya/outbox` are documented here. The format 
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.9.1] - 2026-12-08
+
+### Changed
+
+- PostgreSQL 19 is supported: the full suite (both drizzle-orm lines, through PgBouncer 1.26.1 in transaction mode)
+  passes on 19.0, and CI runs the `test` job on 15, 16, 17, 18 and 19. No code changes.
+
 ## [0.9.0] - 2026-11-29
 
 ### Added

@@ -637,7 +637,7 @@ The real limit is usually the receiver: `deliveryTimeoutMs` × the number of del
 ## Compatibility
 
 - Node.js ≥ 24.
-- Postgres 15, 16, 17, 18 (the full suite runs on each; also through PgBouncer 1.26.1 in transaction mode, except
+- Postgres 15, 16, 17, 18, 19 (the full suite runs on each; also through PgBouncer 1.26.1 in transaction mode, except
   `LISTEN`, which needs a direct connection).
 - drizzle-orm 0.45 and 1.0 (table below), pg `^8.18.0`, TypeScript 5.9 – 7 (the consumer matrix covers
   `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, latest drizzle-orm/pg, TypeScript 7; ts-jest

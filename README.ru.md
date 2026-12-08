@@ -638,7 +638,7 @@ ALTER ROLE app SET idle_in_transaction_session_timeout = '60s';
 ## Совместимость
 
 - Node.js ≥ 24.
-- Postgres 15, 16, 17, 18 (полный набор идёт на каждой; и через PgBouncer 1.26.1 в transaction mode — кроме
+- Postgres 15, 16, 17, 18, 19 (полный набор идёт на каждой; и через PgBouncer 1.26.1 в transaction mode — кроме
   `LISTEN`, которому нужно прямое соединение).
 - drizzle-orm 0.45 и 1.0 (таблица ниже), pg `^8.18.0`, TypeScript 5.9 – 7 (матрица потребителей: `commonjs`,
   `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, последние drizzle-orm/pg, TypeScript 7; с ts-jest 29).
