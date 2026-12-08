@@ -16,8 +16,9 @@ export interface OutboxHorizon {
   readonly xminAgeMs: number | null;
   /**
    * Who holds it: a session of this database or a physical walsender (no database,
-   * `hot_standby_feedback`), a replication slot or a prepared transaction. Other processes without
-   * a database (a client backend still starting) do not hold the horizon of this database.
+   * `hot_standby_feedback`), a replication slot or a prepared transaction of this database. Other
+   * processes without a database (a client backend still starting) and prepared transactions of
+   * other databases do not hold the horizon of this database.
    */
   readonly holder: {
     readonly source: 'backend' | 'replication-slot' | 'prepared-transaction';

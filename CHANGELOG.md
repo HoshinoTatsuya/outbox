@@ -26,6 +26,18 @@ a **patch** bump never does. Every breaking release has a "Migration" subsection
   src/backend/storage/ipc/procarray.c counts any other process only for its own database). When another role's
   process type is hidden (no `pg_read_all_stats`), a process without a database counts only if its pid is in
   `pg_stat_replication`. Sessions of this database and of neighbouring databases are counted as before.
+- `OutboxStore.horizon()` no longer reports a prepared transaction of ANOTHER database of the server as the holder.
+  The query counted every row of `pg_prepared_xacts`, while a prepared transaction holds the data horizon of its own
+  database only: its dummy `PGPROC` carries the id of the database it was prepared in and no status flags
+  (`MarkAsPreparingGuts`, src/backend/access/transam/twophase.c), and `ComputeXidHorizons`
+  (src/backend/storage/ipc/procarray.c) counts another database's process only for the shared horizon. What a user
+  saw before the fix: a transaction left prepared in a neighbouring database was reported as `holder` =
+  `{ source: 'prepared-transaction', name: <its gid> }` with its age in `xminAgeXids` and `xminAgeMs`, and
+  `OutboxStallWatch` could raise `horizon-held` for a horizon this database did not have. Only servers with
+  `max_prepared_transactions` above zero (the default is zero) were affected. Prepared transactions are now counted
+  with `database = current_database()`. Replication slots stay counted from every database, by `xmin` only: the
+  slots' data `xmin` is aggregated over all slots regardless of database and applied to the data horizon of every
+  database, and `catalog_xmin` (what a logical slot holds) only to the catalog and shared horizons.
 - The horizon query names the system views with `pg_catalog.` (`pg_stat_activity`, `pg_stat_replication`,
   `pg_replication_slots`, `pg_prepared_xacts`): a temporary relation of the same name in the session would
   otherwise have shadowed them.

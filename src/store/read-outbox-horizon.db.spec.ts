@@ -18,6 +18,8 @@ const WALSENDER = 900_002;
 const HIDDEN_WALSENDER = 900_003;
 const HIDDEN_OTHER = 900_004;
 const LAUNCHER = 900_005;
+const OTHER_DB_GID = 'outbox-spec-other-db';
+const THIS_DB_GID = 'outbox-spec-this-db';
 
 /**
  * Which processes WITHOUT a database hold the horizon. They appear at random moments (a
@@ -29,10 +31,13 @@ const LAUNCHER = 900_005;
  * pids to `pg_stat_replication`, and a query wrapper redirects `pg_catalog.*` to them.
  * Everything else is the real server, under the application role.
  *
+ * Prepared transactions are substituted the same way (`pg_prepared_xacts`): the test server runs with
+ * the image default `max_prepared_transactions = 0`, so `PREPARE TRANSACTION` is refused there.
+ *
  * Each fixture holder without a database has an OLDER xmin than the rows it must lose to: if it
  * were counted, it would be the answer.
  */
-describeDb('readOutboxHorizon: holders without a database', () => {
+describeDb('readOutboxHorizon: holders without a database, prepared transactions of other databases', () => {
   let database: TestDatabase;
   let client: Client;
   let substituted = 0;
@@ -49,7 +54,8 @@ describeDb('readOutboxHorizon: holders without a database', () => {
           return client.query(
             text
               .replaceAll('pg_catalog.pg_stat_activity', 'pg_temp.activity_fixture')
-              .replaceAll('pg_catalog.pg_stat_replication', 'pg_temp.replication_fixture'),
+              .replaceAll('pg_catalog.pg_stat_replication', 'pg_temp.replication_fixture')
+              .replaceAll('pg_catalog.pg_prepared_xacts', 'pg_temp.prepared_fixture'),
             values,
           );
         },
@@ -89,6 +95,8 @@ describeDb('readOutboxHorizon: holders without a database', () => {
     await client.query(`CREATE TEMP TABLE activity_rows (
       pid int, datname name, backend_type text, state text, application_name text, backend_xmin xid)`);
     await client.query(`CREATE TEMP TABLE replication_pids (pid int)`);
+    await client.query(`CREATE TEMP TABLE prepared_rows (
+      transaction xid, gid text, prepared timestamptz, owner name, database name)`);
     await client.query(`CREATE TEMP VIEW activity_fixture AS
       SELECT pid, datname, backend_type, state, application_name, backend_xmin, xact_start
         FROM pg_catalog.pg_stat_activity WHERE pid IN (SELECT pid FROM pg_temp.real_pids)
@@ -97,6 +105,10 @@ describeDb('readOutboxHorizon: holders without a database', () => {
         FROM pg_temp.activity_rows`);
     await client.query(`CREATE TEMP VIEW replication_fixture AS
       SELECT pid FROM pg_catalog.pg_stat_replication UNION ALL SELECT pid FROM pg_temp.replication_pids`);
+    await client.query(`CREATE TEMP VIEW prepared_fixture AS
+      SELECT transaction, gid, prepared, owner, database FROM pg_catalog.pg_prepared_xacts
+      UNION ALL
+      SELECT transaction, gid, prepared, owner, database FROM pg_temp.prepared_rows`);
     older = await takeXmin();
     old = await takeXmin();
   });
@@ -107,7 +119,9 @@ describeDb('readOutboxHorizon: holders without a database', () => {
   });
 
   beforeEach(async () => {
-    await client.query('TRUNCATE pg_temp.real_pids, pg_temp.activity_rows, pg_temp.replication_pids');
+    await client.query(
+      'TRUNCATE pg_temp.real_pids, pg_temp.activity_rows, pg_temp.replication_pids, pg_temp.prepared_rows',
+    );
     substituted = 0;
   });
 
@@ -222,6 +236,53 @@ describeDb('readOutboxHorizon: holders without a database', () => {
 
     await client.query('TRUNCATE pg_temp.replication_pids');
     await expect(store().horizon()).resolves.toMatchObject({ holder: null, xminAgeXids: null });
+    expect(substituted).toBe(2);
+  });
+
+  it('a prepared transaction of another database is not a holder; one of this database is', async () => {
+    // twophase.c MarkAsPreparingGuts: the dummy PGPROC of a prepared transaction carries the
+    // databaseId it was prepared in and no status flags, so procarray.c ComputeXidHorizons counts it
+    // for that database's data horizon only.
+    const { rows: names } = await client.query<{ here: string; other: string }>(
+      'SELECT current_database() AS here, $1::text AS other',
+      [new URL(process.env.PG_TEST_URL as string).pathname.slice(1)],
+    );
+    const here = names[0]?.here as string;
+    const other = names[0]?.other as string;
+    expect(other).not.toBe('');
+    expect(other).not.toBe(here);
+    const { rows: real } = await client.query(
+      'SELECT gid FROM pg_catalog.pg_prepared_xacts WHERE gid IN ($1, $2)',
+      [OTHER_DB_GID, THIS_DB_GID],
+    );
+    expect(real).toEqual([]);
+
+    const prepare = (gid: string, xid: string, database: string) =>
+      client.query(
+        `INSERT INTO pg_temp.prepared_rows (transaction, gid, prepared, owner, database)
+         VALUES ($1::xid, $2, clock_timestamp() - interval '5 seconds', current_user, $3)`,
+        [xid, gid, database],
+      );
+    await prepare(OTHER_DB_GID, older, other);
+
+    await expect(store().horizon()).resolves.toMatchObject({
+      holder: null,
+      xminAgeXids: null,
+      xminAgeMs: null,
+    });
+
+    await prepare(THIS_DB_GID, old, here);
+
+    const horizon = await store().horizon();
+
+    expect(horizon.holder).toEqual({
+      source: 'prepared-transaction',
+      pid: null,
+      state: null,
+      name: THIS_DB_GID,
+    });
+    expect(horizon.xminAgeXids).toBeGreaterThan(0);
+    expect(horizon.xminAgeMs).toBeGreaterThanOrEqual(5_000);
     expect(substituted).toBe(2);
   });
 });

@@ -11,7 +11,7 @@ import { runOutboxQuery } from './run-outbox-query';
  * The holder is the oldest by `age(xmin)` of three sources: sessions of this database
  * (`pg_stat_activity.backend_xmin`, our own session does not count) and physical walsenders,
  * replication slots (`xmin`: a physical slot with `hot_standby_feedback`) and prepared
- * transactions. `backend_xmin` of other roles is visible without privileges, but the
+ * transactions of this database. `backend_xmin` of other roles is visible without privileges, but the
  * transaction start time only with `pg_read_all_stats` (otherwise `xminAgeMs` is
  * `null`).
  *
@@ -25,6 +25,18 @@ import { runOutboxQuery } from './run-outbox-query';
  * connection to any database of the server a holder of this one. The type of another role's process
  * is hidden without `pg_read_all_stats` (`backend_type IS NULL`); such a process without a database
  * counts only if its pid is in `pg_stat_replication`, i.e. it is a walsender.
+ *
+ * A prepared transaction holds the data horizon of its own database only: it keeps a dummy PGPROC
+ * whose `databaseId` is the database it was prepared in and whose status flags are zero
+ * (`MarkAsPreparingGuts`, src/backend/access/transam/twophase.c, REL_18_STABLE), so `ComputeXidHorizons` counts it
+ * for that database's data horizon and, like any other database's session, only for the shared
+ * horizon elsewhere. A prepared transaction left in a neighbouring database is not a holder here.
+ *
+ * Replication slots are counted from every database, by `xmin` only: `ComputeXidHorizons` applies the
+ * slots' aggregated data `xmin` (`ReplicationSlotsComputeRequiredXmin`, src/backend/replication/slot.c,
+ * over all slots regardless of database) to the data horizon of every database, and their
+ * `catalog_xmin` (what a logical slot holds) only to the catalog and shared horizons, which do not
+ * keep dead versions of a user table.
  *
  * System views are named with `pg_catalog.`: a temporary relation of the same name would otherwise
  * shadow them (`pg_temp` is searched before `pg_catalog` for relations).
@@ -54,6 +66,8 @@ export const readOutboxHorizon = async (db: OutboxExecutor, table: SQL): Promise
             SELECT 'prepared-transaction', NULL, NULL, gid, age(transaction),
                    (extract(epoch FROM clock_timestamp() - prepared) * 1000)::float8
               FROM pg_catalog.pg_prepared_xacts
+             -- A prepared transaction holds only the horizon of ITS database (see the comment above).
+             WHERE database = current_database()
           ) AS h
          ORDER BY h.xids DESC NULLS LAST
          LIMIT 1`,
