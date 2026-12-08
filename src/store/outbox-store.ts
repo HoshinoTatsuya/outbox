@@ -512,7 +512,9 @@ export class OutboxStore {
 
   /** The database cleanup horizon and the cost of the claim index head (`OutboxHorizon`). */
   public async horizon(): Promise<OutboxHorizon> {
-    return await readOutboxHorizon(this._db, this._table);
+    const { schema, table } = this.config;
+    const qualified = schema === null ? `"${table}"` : `"${schema}"."${table}"`;
+    return await readOutboxHorizon(this._db, this._table, qualified);
   }
 
   /** DEAD by filter, oldest first, for triage. An empty filter is refused (`OutboxDeadFilter`). */

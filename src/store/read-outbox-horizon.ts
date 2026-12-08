@@ -32,16 +32,56 @@ import { runOutboxQuery } from './run-outbox-query';
  * for that database's data horizon and, like any other database's session, only for the shared
  * horizon elsewhere. A prepared transaction left in a neighbouring database is not a holder here.
  *
- * Replication slots are counted from every database, by `xmin` only: `ComputeXidHorizons` applies the
- * slots' aggregated data `xmin` (`ReplicationSlotsComputeRequiredXmin`, src/backend/replication/slot.c,
- * over all slots regardless of database) to the data horizon of every database, and their
- * `catalog_xmin` (what a logical slot holds) only to the catalog and shared horizons, which do not
- * keep dead versions of a user table.
+ * Replication slots are counted from every database: `ComputeXidHorizons` applies the slots' aggregated
+ * data `xmin` (`ReplicationSlotsComputeRequiredXmin`, src/backend/replication/slot.c, over all slots
+ * regardless of database) to the data horizon of every database, and their `catalog_xmin` (what a
+ * logical slot holds) only to the catalog and shared horizons. A user table normally uses the data
+ * horizon, with one exception: a table with `user_catalog_table = true` uses the CATALOG horizon while
+ * logical decoding information is written (`GlobalVisHorizonKindForRel`, procarray.c:
+ * `RelationIsAccessibleInLogicalDecoding`, src/include/utils/rel.h, = `XLogLogicalInfoActive()` and a
+ * WAL-logged relation and `RelationIsUsedAsCatalogTable`, i.e. the reloption on a plain table or
+ * materialized view; identical in REL_15_STABLE through REL_19_STABLE). For such an outbox table a
+ * slot's `catalog_xmin` counts too. "Logical information is written" is `wal_level = logical` up to 18
+ * (`XLogLogicalInfoActive`, src/include/access/xlog.h) and, from 19, also `wal_level = replica` with a
+ * valid logical slot; 19 shows the outcome as `effective_wal_level` (src/backend/replication/logical/
+ * logicalctl.c), a setting 15-18 do not have (`current_setting(..., true)` is NULL there).
+ *
+ * An INVALIDATED slot holds nothing: `ReplicationSlotsComputeRequiredXmin` skips it ("invalidated slots
+ * need not apply", slot.c, every branch 15-19), while `pg_replication_slots` keeps showing its `xmin`
+ * and `catalog_xmin` (`pg_get_replication_slots`, src/backend/replication/slotfuncs.c, prints
+ * `data.xmin`/`data.catalog_xmin` with no invalidation check), so its age would only grow. Which column
+ * marks invalidation, per `pg_get_replication_slots` (line numbers as of 2026-12-08):
+ *
+ * - 15: the only cause is removed WAL, and slot.c counts a slot invalidated when `invalidated_at` is
+ *   set and `restart_lsn` is not; the view then takes `WALAVAIL_REMOVED` (slotfuncs.c:321-323) and,
+ *   `restart_lsn` being invalid, skips the "unreserved" override and prints `wal_status = 'lost'`
+ *   (slotfuncs.c:357-372). Exact.
+ * - 16: every invalidation takes `WALAVAIL_REMOVED` (slotfuncs.c:321-322), but the override prints
+ *   'unreserved' when `restart_lsn` is still valid and the slot is held (`active_pid <> 0`,
+ *   slotfuncs.c:356-371). Removed WAL clears `restart_lsn` (slot.c `InvalidatePossiblyObsoleteSlot`),
+ *   so that cause is always 'lost'; `rows_removed` and `wal_level_insufficient` keep it, so a logical
+ *   slot invalidated by them reads 'unreserved' while held (the invalidating process itself marks it
+ *   held; a consumer acquiring it before `CreateDecodingContext` refuses). Those two causes touch
+ *   logical slots only, and on 16 `conflicting` is true for ANY invalidated logical slot
+ *   (slotfuncs.c:405-413). `wal_status <> 'lost' AND conflicting IS NOT TRUE` is exact.
+ * - 17, 18, 19: `invalidation_reason` is non-NULL exactly when the slot is invalidated (slotfuncs.c
+ *   17:435-438, 18:437-440, 19:466-469); `conflicting` covers only `rows_removed` and
+ *   `wal_level_insufficient`, and 18 added `idle_timeout`, which keeps `restart_lsn` and reads
+ *   'unreserved' while held. `invalidation_reason IS NULL` is used alone there: 'lost' with no reason is
+ *   a slot whose WAL is gone but which is not invalidated yet, and slot.c still applies its `xmin`.
+ *
+ * A column that a version lacks cannot be named in a query that must run on 15, so the row is read
+ * through `to_jsonb`: `j -> 'invalidation_reason'` is SQL NULL when the key is absent (15, 16) and JSON
+ * `null` (not SQL NULL) when present with no value.
  *
  * System views are named with `pg_catalog.`: a temporary relation of the same name would otherwise
  * shadow them (`pg_temp` is searched before `pg_catalog` for relations).
  */
-export const readOutboxHorizon = async (db: OutboxExecutor, table: SQL): Promise<OutboxHorizon> => {
+export const readOutboxHorizon = async (
+  db: OutboxExecutor,
+  table: SQL,
+  qualifiedTable: string,
+): Promise<OutboxHorizon> => {
   const holders = await runOutboxQuery(
     'horizon',
     db,
@@ -60,8 +100,26 @@ export const readOutboxHorizon = async (db: OutboxExecutor, table: SQL): Promise
                              OR (backend_type IS NULL
                                  AND pid IN (SELECT pid FROM pg_catalog.pg_stat_replication WHERE pid IS NOT NULL)))))
             UNION ALL
-            SELECT 'replication-slot', active_pid, NULL, slot_name::text, age(xmin), NULL::float8
-              FROM pg_catalog.pg_replication_slots WHERE xmin IS NOT NULL
+            SELECT 'replication-slot', s.active_pid, NULL, s.slot_name::text,
+                   GREATEST(age(s.xmin), CASE WHEN u.catalog THEN age(s.catalog_xmin) END), NULL::float8
+              FROM pg_catalog.pg_replication_slots AS s
+             CROSS JOIN LATERAL (SELECT to_jsonb(s) AS j) AS r
+             CROSS JOIN (
+               -- catalog_xmin holds this table only as a user catalog table under logical decoding.
+               SELECT COALESCE(current_setting('effective_wal_level', true), current_setting('wal_level')) = 'logical'
+                      AND COALESCE((SELECT bool_or(o.option_value::boolean)
+                                      FROM pg_catalog.pg_class AS c,
+                                           pg_catalog.pg_options_to_table(c.reloptions) AS o
+                                     WHERE c.oid = to_regclass(${qualifiedTable})
+                                       AND c.relkind IN ('r', 'm') AND c.relpersistence = 'p'
+                                       AND o.option_name = 'user_catalog_table'), false) AS catalog
+             ) AS u
+             WHERE (s.xmin IS NOT NULL OR (u.catalog AND s.catalog_xmin IS NOT NULL))
+               -- An invalidated slot holds nothing (see the comment above for the per-version columns).
+               AND CASE WHEN r.j -> 'invalidation_reason' IS NOT NULL
+                        THEN r.j ->> 'invalidation_reason' IS NULL
+                        ELSE s.wal_status IS DISTINCT FROM 'lost' AND (r.j ->> 'conflicting') IS DISTINCT FROM 'true'
+                   END
             UNION ALL
             SELECT 'prepared-transaction', NULL, NULL, gid, age(transaction),
                    (extract(epoch FROM clock_timestamp() - prepared) * 1000)::float8

@@ -22,6 +22,16 @@ const OTHER_DB_GID = 'outbox-spec-other-db';
 const THIS_DB_GID = 'outbox-spec-this-db';
 
 /**
+ * A fixture xid: the id assigned to a fresh transaction of its own, so each call returns a later one. The
+ * snapshot xmin is not used: a long transaction of a neighbouring suite on the same server holds it, and two
+ * calls returned the same value (seen in a full run).
+ */
+const takeXid = async (client: Client): Promise<string> => {
+  const { rows } = await client.query<{ xid: string }>('SELECT pg_current_xact_id()::xid::text AS xid');
+  return rows[0]?.xid as string;
+};
+
+/**
  * Which processes WITHOUT a database hold the horizon. They appear at random moments (a
  * client backend of ANY database is briefly `starting` with no database and, at moments, a
  * `backend_xmin`; a walsender needs a standby), so they are substituted, as in the
@@ -75,16 +85,6 @@ describeDb('readOutboxHorizon: holders without a database, prepared transactions
        VALUES ($1, $2, $3, $4, $5, $6::xid)`,
       [row.pid, row.datname, row.backendType, row.state, row.name, row.xmin],
     );
-  /** The xmin the next transaction would see, then a few transaction ids burnt: it grows older. */
-  const takeXmin = async (): Promise<string> => {
-    const { rows } = await client.query<{ xmin: string }>(
-      'SELECT pg_snapshot_xmin(pg_current_snapshot())::text AS xmin',
-    );
-    for (let i = 0; i < 3; i += 1) {
-      await client.query('SELECT pg_current_xact_id()');
-    }
-    return rows[0]?.xmin as string;
-  };
 
   beforeAll(async () => {
     database = await createTestDatabase();
@@ -109,8 +109,8 @@ describeDb('readOutboxHorizon: holders without a database, prepared transactions
       SELECT transaction, gid, prepared, owner, database FROM pg_catalog.pg_prepared_xacts
       UNION ALL
       SELECT transaction, gid, prepared, owner, database FROM pg_temp.prepared_rows`);
-    older = await takeXmin();
-    old = await takeXmin();
+    older = await takeXid(client);
+    old = await takeXid(client);
   });
 
   afterAll(async () => {
@@ -284,5 +284,264 @@ describeDb('readOutboxHorizon: holders without a database, prepared transactions
     expect(horizon.xminAgeXids).toBeGreaterThan(0);
     expect(horizon.xminAgeMs).toBeGreaterThanOrEqual(5_000);
     expect(substituted).toBe(2);
+  });
+});
+
+const PLAIN_TABLE = 'ob_horizon_slots_plain';
+const CATALOG_TABLE = 'ob_horizon_slots_catalog';
+const HELD_PID = 900_101;
+/** The expression the query uses for "logical decoding information is written"; the spec swaps it. */
+const LOGICAL_INFO = `COALESCE(current_setting('effective_wal_level', true), current_setting('wal_level'))`;
+/** The oldest normal xid: far older than any snapshot taken here, so the two ages cannot meet. */
+const OLDEST = '3';
+
+type SlotShape = 'slots15' | 'slots16' | 'slots17';
+
+/**
+ * Which replication slots hold the horizon. Slots cannot be invalidated on demand in a test container (that
+ * needs removed WAL, a standby or an idle timeout), so `pg_replication_slots` is substituted by temporary
+ * views of the three shapes the view has had: 15 (no `conflicting`, no `invalidation_reason`), 16 (with
+ * `conflicting`) and 17-19 (with both). Each fixture row is what `pg_get_replication_slots` prints for the
+ * state named in the test (src/backend/replication/slotfuncs.c of that branch). `pg_stat_activity` is
+ * replaced by an empty view, so that an autovacuum pass of this database cannot become the answer.
+ *
+ * An invalidated fixture slot always carries an OLDER xid than the valid one: if it were counted, it
+ * would be the answer.
+ */
+describeDb('readOutboxHorizon: replication slots (invalidated slots, user catalog tables)', () => {
+  let database: TestDatabase;
+  let client: Client;
+  let older: string;
+  let old: string;
+  let slotsSubstituted = 0;
+  let logicalSubstituted = 0;
+
+  const store = (shape: SlotShape, options: { table?: string; logical?: boolean } = {}) =>
+    new OutboxStore(
+      pgExecutor({
+        query: (text: string, values?: unknown[]) => {
+          if (text.includes('pg_catalog.pg_replication_slots')) {
+            slotsSubstituted += 1;
+          }
+          let sent = text
+            .replaceAll('pg_catalog.pg_replication_slots', `pg_temp.${shape}`)
+            .replaceAll('pg_catalog.pg_stat_activity', 'pg_temp.no_activity');
+          if (options.logical === true && sent.includes(LOGICAL_INFO)) {
+            logicalSubstituted += 1;
+            sent = sent.replaceAll(LOGICAL_INFO, `'logical'::text`);
+          }
+          return client.query(sent, values);
+        },
+      }),
+      { table: options.table ?? PLAIN_TABLE },
+    );
+  const addSlot = (row: {
+    name: string;
+    activePid?: number | null;
+    xmin?: string | null;
+    catalogXmin?: string | null;
+    walStatus: string;
+    conflicting?: boolean | null;
+    reason?: string | null;
+  }) =>
+    client.query(
+      `INSERT INTO pg_temp.slot_rows
+         (slot_name, active_pid, slot_xmin, catalog_xmin, wal_status, conflicting, invalidation_reason)
+       VALUES ($1, $2, $3::xid, $4::xid, $5, $6, $7)`,
+      [
+        row.name,
+        row.activePid ?? null,
+        row.xmin ?? null,
+        row.catalogXmin ?? null,
+        row.walStatus,
+        row.conflicting ?? null,
+        row.reason ?? null,
+      ],
+    );
+  const age = async (xid: string): Promise<number> => {
+    const { rows } = await client.query<{ age: number }>('SELECT age($1::xid) AS age', [xid]);
+    return rows[0]?.age as number;
+  };
+  const slotHolder = (name: string, pid: number | null = null) => ({
+    source: 'replication-slot',
+    pid,
+    state: null,
+    name,
+  });
+
+  beforeAll(async () => {
+    database = await createTestDatabase();
+    await createOutboxTable(database.pool, PLAIN_TABLE);
+    await createOutboxTable(database.pool, CATALOG_TABLE);
+    await database.pool.query(`ALTER TABLE ${CATALOG_TABLE} SET (user_catalog_table = on)`);
+    client = new Client({ connectionString: database.url });
+    await client.connect();
+    await client.query(`CREATE TEMP TABLE slot_rows (
+      slot_name text, active_pid int, slot_xmin xid, catalog_xmin xid, wal_status text,
+      conflicting boolean, invalidation_reason text)`);
+    await client.query(`CREATE TEMP VIEW slots15 AS
+      SELECT slot_name, active_pid, slot_xmin AS xmin, catalog_xmin, wal_status FROM pg_temp.slot_rows`);
+    await client.query(`CREATE TEMP VIEW slots16 AS
+      SELECT slot_name, active_pid, slot_xmin AS xmin, catalog_xmin, wal_status, conflicting FROM pg_temp.slot_rows`);
+    await client.query(`CREATE TEMP VIEW slots17 AS
+      SELECT slot_name, active_pid, slot_xmin AS xmin, catalog_xmin, wal_status, conflicting, invalidation_reason
+        FROM pg_temp.slot_rows`);
+    await client.query(`CREATE TEMP VIEW no_activity AS
+      SELECT * FROM pg_catalog.pg_stat_activity WHERE false`);
+    older = await takeXid(client);
+    old = await takeXid(client);
+  });
+
+  afterAll(async () => {
+    await client?.end();
+    await database?.drop();
+  });
+
+  beforeEach(async () => {
+    await client.query('TRUNCATE pg_temp.slot_rows');
+    slotsSubstituted = 0;
+    logicalSubstituted = 0;
+  });
+
+  it('the fixture did not degenerate: three view shapes, xids ordered, the real server not under logical decoding', async () => {
+    const { rows: shapes } = await client.query<{ view: string; columns: string[] }>(
+      `SELECT c.relname AS view, array_agg(a.attname::text ORDER BY a.attnum) AS columns
+         FROM pg_catalog.pg_class c JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0
+        WHERE c.relname IN ('slots15', 'slots16', 'slots17') AND c.relpersistence = 't'
+        GROUP BY c.relname ORDER BY c.relname`,
+    );
+    const base = ['slot_name', 'active_pid', 'xmin', 'catalog_xmin', 'wal_status'];
+    expect(shapes).toEqual([
+      { view: 'slots15', columns: base },
+      { view: 'slots16', columns: [...base, 'conflicting'] },
+      { view: 'slots17', columns: [...base, 'conflicting', 'invalidation_reason'] },
+    ]);
+    expect(older).not.toBe(old);
+    expect(await age(older)).toBeGreaterThan(await age(old));
+    expect(await age(OLDEST)).toBeGreaterThan((await age(old)) + 100);
+    // The "not under logical decoding" cases below rely on the real setting.
+    const { rows } = await client.query<{ level: string }>(`SELECT ${LOGICAL_INFO} AS level`);
+    expect(rows[0]?.level).toBe('replica');
+    const { rows: options } = await client.query<{ options: string[] | null }>(
+      'SELECT reloptions AS options FROM pg_catalog.pg_class WHERE oid = to_regclass($1)',
+      [CATALOG_TABLE],
+    );
+    expect(options[0]?.options).toEqual(['user_catalog_table=on']);
+  });
+
+  it.each([
+    ['slots15', { conflicting: null, reason: null }],
+    ['slots16', { conflicting: null, reason: null }],
+    ['slots17', { conflicting: null, reason: 'wal_removed' }],
+  ] as const)(
+    '%s: a valid slot with xmin holds the horizon; a slot invalidated by removed WAL (wal_status lost) does not',
+    async (shape, lost) => {
+      // slot.c ReplicationSlotsComputeRequiredXmin: "invalidated slots need not apply". A physical slot
+      // invalidated by removed WAL has an invalid restart_lsn, so slotfuncs.c prints 'lost' on every branch.
+      await addSlot({ name: 'lost', xmin: older, walStatus: 'lost', ...lost });
+
+      await expect(store(shape).horizon()).resolves.toMatchObject({ holder: null, xminAgeXids: null });
+
+      await addSlot({ name: 'valid', xmin: old, walStatus: 'reserved' });
+      const horizon = await store(shape).horizon();
+
+      expect(horizon.holder).toEqual(slotHolder('valid'));
+      expect(horizon.xminAgeXids).toBeGreaterThan(0);
+      expect(slotsSubstituted).toBe(2);
+    },
+  );
+
+  it('slots16: a logical slot invalidated by rows_removed reads unreserved while held; conflicting marks it, and it is not a holder', async () => {
+    // slotfuncs.c (16) prints 'unreserved' for an invalidated slot whose restart_lsn is valid while a
+    // process holds it; conflicting is true for any invalidated logical slot.
+    await addSlot({
+      name: 'rows-removed-held',
+      activePid: HELD_PID,
+      catalogXmin: older,
+      walStatus: 'unreserved',
+      conflicting: true,
+    });
+
+    await expect(store('slots16', { table: CATALOG_TABLE, logical: true }).horizon()).resolves.toMatchObject({
+      holder: null,
+      xminAgeXids: null,
+    });
+
+    await addSlot({ name: 'logical-valid', catalogXmin: old, walStatus: 'reserved', conflicting: false });
+    const horizon = await store('slots16', { table: CATALOG_TABLE, logical: true }).horizon();
+
+    expect(horizon.holder).toEqual(slotHolder('logical-valid'));
+    expect(logicalSubstituted).toBe(2);
+  });
+
+  it('slots17: invalidation_reason alone decides: a held idle_timeout slot (unreserved) is not a holder, a lost slot not yet invalidated is', async () => {
+    // 18 added idle_timeout: restart_lsn stays valid, so a held slot reads 'unreserved'; conflicting is
+    // false for it (only rows_removed and wal_level_insufficient). A slot whose WAL is gone but which the
+    // checkpointer has not invalidated yet reads 'lost' with no reason, and slot.c still applies its xmin.
+    await addSlot({
+      name: 'idle-timeout-held',
+      activePid: HELD_PID,
+      xmin: OLDEST,
+      walStatus: 'unreserved',
+      conflicting: null,
+      reason: 'idle_timeout',
+    });
+
+    await expect(store('slots17').horizon()).resolves.toMatchObject({ holder: null, xminAgeXids: null });
+
+    await addSlot({ name: 'lost-not-yet-invalidated', xmin: old, walStatus: 'lost', conflicting: null });
+    const horizon = await store('slots17').horizon();
+
+    expect(horizon.holder).toEqual(slotHolder('lost-not-yet-invalidated'));
+    expect(slotsSubstituted).toBe(2);
+  });
+
+  it('catalog_xmin holds a user catalog table under logical decoding only; it holds neither a plain table nor any table without logical decoding', async () => {
+    // procarray.c GlobalVisHorizonKindForRel: user_catalog_table (RelationIsAccessibleInLogicalDecoding,
+    // which also needs XLogLogicalInfoActive) selects the catalog horizon, which adds slot_catalog_xmin.
+    await addSlot({ name: 'logical', catalogXmin: older, walStatus: 'reserved', conflicting: false });
+
+    await expect(store('slots17', { table: PLAIN_TABLE, logical: true }).horizon()).resolves.toMatchObject({
+      holder: null,
+    });
+    await expect(store('slots17', { table: CATALOG_TABLE }).horizon()).resolves.toMatchObject({
+      holder: null,
+    });
+
+    const horizon = await store('slots17', { table: CATALOG_TABLE, logical: true }).horizon();
+
+    expect(horizon.holder).toEqual(slotHolder('logical'));
+    expect(horizon.xminAgeXids).toBeGreaterThan(0);
+
+    await client.query(`ALTER TABLE ${CATALOG_TABLE} SET (user_catalog_table = off)`);
+    try {
+      await expect(
+        store('slots17', { table: CATALOG_TABLE, logical: true }).horizon(),
+      ).resolves.toMatchObject({ holder: null });
+    } finally {
+      await client.query(`ALTER TABLE ${CATALOG_TABLE} SET (user_catalog_table = on)`);
+    }
+    expect(logicalSubstituted).toBe(3);
+  });
+
+  it('a slot with both xids: a plain table sees the age of xmin, a user catalog table the older catalog_xmin', async () => {
+    await addSlot({
+      name: 'both',
+      xmin: old,
+      catalogXmin: OLDEST,
+      walStatus: 'reserved',
+      conflicting: false,
+    });
+
+    const plain = await store('slots17', { table: PLAIN_TABLE, logical: true }).horizon();
+    const oldAfter = await age(old);
+    const oldestBefore = await age(OLDEST);
+    const catalog = await store('slots17', { table: CATALOG_TABLE, logical: true }).horizon();
+
+    expect(plain.holder).toEqual(slotHolder('both'));
+    expect(plain.xminAgeXids).toBeLessThanOrEqual(oldAfter);
+    expect(catalog.holder).toEqual(slotHolder('both'));
+    expect(catalog.xminAgeXids).toBeGreaterThanOrEqual(oldestBefore);
+    expect(logicalSubstituted).toBe(2);
   });
 });

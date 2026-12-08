@@ -18,7 +18,9 @@ export interface OutboxHorizon {
    * Who holds it: a session of this database or a physical walsender (no database,
    * `hot_standby_feedback`), a replication slot or a prepared transaction of this database. Other
    * processes without a database (a client backend still starting) and prepared transactions of
-   * other databases do not hold the horizon of this database.
+   * other databases do not hold the horizon of this database. A slot counts by its `xmin`, and by its
+   * `catalog_xmin` too when the outbox table has `user_catalog_table = true` under logical decoding; an
+   * invalidated slot (`wal_status = 'lost'`, `conflicting`, `invalidation_reason`) holds nothing.
    */
   readonly holder: {
     readonly source: 'backend' | 'replication-slot' | 'prepared-transaction';

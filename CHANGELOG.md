@@ -35,9 +35,32 @@ a **patch** bump never does. Every breaking release has a "Migration" subsection
   `{ source: 'prepared-transaction', name: <its gid> }` with its age in `xminAgeXids` and `xminAgeMs`, and
   `OutboxStallWatch` could raise `horizon-held` for a horizon this database did not have. Only servers with
   `max_prepared_transactions` above zero (the default is zero) were affected. Prepared transactions are now counted
-  with `database = current_database()`. Replication slots stay counted from every database, by `xmin` only: the
-  slots' data `xmin` is aggregated over all slots regardless of database and applied to the data horizon of every
-  database, and `catalog_xmin` (what a logical slot holds) only to the catalog and shared horizons.
+  with `database = current_database()`. Replication slots stay counted from every database: the slots' data `xmin`
+  is aggregated over all slots regardless of database and applied to the data horizon of every database, and
+  `catalog_xmin` (what a logical slot holds) only to the catalog and shared horizons, which a user table uses only
+  as a user catalog table (see the next entry).
+- `OutboxStore.horizon()` no longer reports an INVALIDATED replication slot as the holder. `pg_replication_slots`
+  keeps showing the `xmin` and `catalog_xmin` of an invalidated slot (`pg_get_replication_slots`,
+  src/backend/replication/slotfuncs.c, prints them with no invalidation check), while
+  `ReplicationSlotsComputeRequiredXmin` (src/backend/replication/slot.c) skips it: "invalidated slots need not
+  apply". What a user saw before the fix: a physical slot invalidated by removed WAL (`max_slot_wal_keep_size`)
+  stayed `holder` = `{ source: 'replication-slot', name: <slot> }` with an age that only grew, and
+  `OutboxStallWatch` kept `horizon-held` raised for a horizon nothing held. Measured on 15.20, 17.11 and 19.0: a
+  logical slot invalidated by removed WAL still shows its `catalog_xmin`, and `VACUUM (VERBOSE)` of a user
+  catalog table reports a removable cutoff at the current xid. The column that marks invalidation differs by
+  version, so the query reads the row through `to_jsonb` (a column a version lacks cannot be named in SQL that
+  runs on 15): 17-19 use `invalidation_reason IS NULL` alone; 15 and 16 use `wal_status <> 'lost'` and, on 16,
+  `conflicting IS NOT TRUE` (on 16 a logical slot invalidated by `rows_removed` or `wal_level_insufficient` keeps
+  its `restart_lsn` and reads 'unreserved' while a process holds it; `conflicting` is true for any invalidated
+  logical slot there). The per-version source lines are cited in src/store/read-outbox-horizon.ts.
+- `OutboxStore.horizon()` counts a slot's `catalog_xmin` when the outbox table has `user_catalog_table = true`
+  and logical decoding information is written. Such a table uses the CATALOG horizon (`GlobalVisHorizonKindForRel`,
+  src/backend/storage/ipc/procarray.c, through `RelationIsAccessibleInLogicalDecoding`), so a logical slot holds
+  its dead versions; before, the query ignored `catalog_xmin` and reported no holder. "Written" is
+  `wal_level = logical` on 15-18 and `effective_wal_level = logical` on 19, which also turns on with
+  `wal_level = replica` and a logical slot. Measured on 15.20, 17.11 and 19.0 (and 19.0 with
+  `wal_level = replica`): with a valid logical slot the removable cutoff of a user catalog table stays at the
+  slot's `catalog_xmin`, that of a plain table does not. A plain table is unchanged.
 - The horizon query names the system views with `pg_catalog.` (`pg_stat_activity`, `pg_stat_replication`,
   `pg_replication_slots`, `pg_prepared_xacts`): a temporary relation of the same name in the session would
   otherwise have shadowed them.
