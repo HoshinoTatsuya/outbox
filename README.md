@@ -695,6 +695,10 @@ With `PG_TEST_URL` (superuser URL) and `PG_POOLER_URL` (PgBouncer in transaction
 database) set, no Docker is started; `PG_TEST_IMAGE` selects another Postgres image. `test:consumers` needs
 network access to the npm registry.
 
+## Security
+
+Report vulnerabilities privately, as described in [SECURITY.md](./SECURITY.md); please do not open a public issue for one.
+
 ## License
 
 [MIT](LICENSE) © 2026 Hoshino Tatsuya
